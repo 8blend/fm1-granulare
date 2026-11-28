@@ -43,6 +43,9 @@ jobs:
       FM1_SOURCE_URL: https://github.com/${{ github.repository }}/archive/${{ github.sha }}.zip
       CLANG_SHA256: d4bc97cf421c1ccc373dd8924ce88720ff7457b3f1478d15df4aeda6ae923bce
     steps:
+      # L'SDK verifica l'impronta dei suoi file: niente conversione LF -> CRLF su Windows
+      - name: Fine riga invariati
+        run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
 
       - name: Cache toolchain JieLi
