@@ -113,6 +113,7 @@ void granular_knob(unsigned page, unsigned knob, int delta)
 void granular_lock_toggle(void) { track.mosaic.locked = !track.mosaic.locked; }
 /* PLAY: avvia/ferma il sequencer (applicato all'inizio del blocco audio) */
 void granular_play_toggle(void) { track.seq.play_request = !track.seq.play_request; }
+void granular_track_play(int on) { track.seq.play_request = on ? 1 : 0; }
 /* Tasto bianco 01–16 in pagina SEQ: accende il passo con l'ultima nota suonata,
  * lo seleziona se è già acceso, lo spegne se era già selezionato. */
 void granular_step_key(unsigned step)

@@ -14,6 +14,7 @@ void granular_midi_tap(const uint8_t *m, size_t n);
 void granular_knob(unsigned page, unsigned knob, int delta);
 void granular_lock_toggle(void);
 void granular_play_toggle(void);
+void granular_track_play(int on);
 void granular_step_key(unsigned step);
 int granular_preset_save(unsigned slot);
 int granular_preset_load(unsigned slot);
