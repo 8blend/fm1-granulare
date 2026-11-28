@@ -23,10 +23,10 @@
 #include "instrument.h"   /* mappa della flash utente di fm1_open */
 
 /* Buffer MOSAIC in BSS interna (non FM1_AUDIO_DATA: è grande e azzerato).
- * 1,5 s a 44,1 kHz = 132 KB. Se la build segnala heap insufficiente
- * (minimo 48 KB), scendere a 1000 ms. */
+ * 1,25 s a 44,1 kHz = 110 KB. Con 1,5 s l'heap del sistema scendeva a
+ * 45 324 byte (minimo richiesto 49 152): con 1,25 s resta ~67 KB. */
 #ifndef GRANULAR_BUFFER_MS
-#define GRANULAR_BUFFER_MS 1500
+#define GRANULAR_BUFFER_MS 1250
 #endif
 #define GRANULAR_BUFFER_FRAMES ((uint32_t)FM1_SAMPLE_RATE * GRANULAR_BUFFER_MS / 1000u)
 static int16_t mosaic_buffer[GRANULAR_BUFFER_FRAMES] __attribute__((aligned(4)));
