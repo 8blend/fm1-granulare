@@ -6,11 +6,52 @@
 #endif
 /* volatile: il compilatore deve tenere anche l'interfaccia originale,
  * perché la build richiede le sue funzioni SDK (BLE, tuning, progetti). */
-static volatile uint8_t granular_ui_active = FM1_GRANULAR;
+static volatile uint8_t granular_ui_active __attribute__((unused)) = FM1_GRANULAR;
 #include "fm_patch.h"
 #include "version.h"
 #include "fm1_engine_control.h"
 #include <string.h>
+
+#if FM1_GRANULAR && !defined(FM1_HOST_TEST)
+/* ---- Firmware granulare --------------------------------------------------
+ * Sul dispositivo l'interfaccia originale non viene compilata: non serve e
+ * non ci starebbe nello spazio dell'applicazione (limite ~454 KB). Restano solo
+ * le funzioni che l'SDK e gli altri file chiamano. Il simulatore web
+ * (FM1_HOST_TEST) compila invece il file completo. */
+static uint16_t paint_pixels[FM1_SCREEN_WIDTH * 16];
+uint16_t *groove_screen_band_buffer(void) { return paint_pixels; }
+
+/* La build verifica che queste funzioni SDK siano nel firmware: prima le
+ * usava l'interfaccia originale (menu Bluetooth). Il riferimento passa da un
+ * indice volatile, così il linker non può scartarle; non vengono chiamate. */
+typedef void (*keep_fn)(void);
+static const keep_fn keep_runtime[] = {
+    (keep_fn)fm1_ble_set_role, (keep_fn)fm1_ble_scan, (keep_fn)fm1_ble_connect,
+    (keep_fn)fm1_ble_disconnect, (keep_fn)fm1_ble_get_status, (keep_fn)fm1_ble_get_device,
+    (keep_fn)fm1_bluetooth_get_status, (keep_fn)fm1_bluetooth_configure,
+    (keep_fn)groove_tuning_capture, (keep_fn)groove_tuning_apply, (keep_fn)groove_project_apply_edit,
+};
+static volatile uint8_t keep_index = 0xFF;
+
+void groove_screen_init(void)
+{
+    granular_ui_init();
+}
+
+void groove_screen_control(void)
+{
+    unsigned k = keep_index;
+    if (k < sizeof keep_runtime / sizeof keep_runtime[0]) keep_runtime[k]();
+    granular_ui_control();
+}
+
+/* MMC dal computer (transfer.c): play/stop del sequencer granulare */
+void groove_screen_mmc(unsigned command)
+{
+    if (command == 2 || command == 3) granular_track_play(1);
+    else if (command == 1 || command == 9) granular_track_play(0);
+}
+#else
 enum {
     BACK = 0x0000,
     PANEL = 0x18e3,
@@ -2990,3 +3031,4 @@ static void algorithm_draw(unsigned algorithm, unsigned muted)
         number(x + 8, y + 3, i + 1, 1, 1, muted & (1U << i) ? DIM : BACK, bg);
     }
 }
+#endif /* FM1_GRANULAR && !FM1_HOST_TEST */
