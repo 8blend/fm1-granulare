@@ -1,6 +1,6 @@
-# FM-1 granulare
+# Sorso 4
 
-Firmware di sintesi granulare per M-VAVE FM-1, ispirato al comportamento del Torso S-4
+**Sorso 4** è un firmware di sintesi granulare per M-VAVE FM-1, ispirato al comportamento del Torso S-4
 (nessun codice originale Torso). Basato sul firmware open ufficiale `m-vave/fm1_open`.
 
 **Stato: v0.6, prima prova su hardware.** Usare a proprio rischio; fare il backup dal
