@@ -82,7 +82,9 @@ static struct track *T;
 static unsigned page, sel_on;
 static int octave;
 static unsigned save_slot, source_saw = 1;
-static uint32_t prev_buttons, prev_keys, frame_at, notice_until;
+static uint32_t prev_buttons, prev_keys, frame_at, notice_until, splash_until;
+#define DEVICE_NAME "SORSO 4"
+#define DEVICE_SUBTITLE "GRANULARE V0.6"
 static const char *notice;
 static char notice_buf[24];
 static uint64_t led_cache;
@@ -90,7 +92,7 @@ static int16_t key_note[27];
 
 /* fotografia per il disegno, presa al massimo ogni 50 ms */
 static struct {
-    unsigned page, sel_on, locked, playing, current, grains, pending;
+    unsigned page, sel_on, locked, playing, current, grains, pending, splash;
     float bpm, fill, buffer_seconds;
     uint8_t wave[112];
     uint8_t gx[MOSAIC_MAX_GRAINS], gy[MOSAIC_MAX_GRAINS], gs[MOSAIC_MAX_GRAINS];
@@ -499,6 +501,14 @@ static void draw_band(void)
 {
     const int x0 = 8, w = 224, top = 30, h = 120, mid = top + h / 2;
     fill(0, (int)band_y, FM1_SCREEN_WIDTH, BAND_ROWS, C_BG);
+    if (snap.splash) {                                  /* schermata di avvio */
+        int nw = 6 * 4 * (int)(sizeof DEVICE_NAME - 1) - 4;
+        text(120 - nw / 2, 92, DEVICE_NAME, C_PHOS, 4);
+        int sw = 6 * (int)(sizeof DEVICE_SUBTITLE - 1);
+        text(120 - sw / 2, 140, DEVICE_SUBTITLE, C_DIM, 1);
+        fill(60, 156, 120, 1, C_LINE);
+        return;
+    }
     /* barra superiore */
     text(8, 8, snap.title, C_PHOS, 1);
     {
@@ -578,6 +588,7 @@ static void take_snapshot(uint32_t now)
 {
     const struct page_def *pd = &pages[page];
     struct mosaic *m = &T->mosaic;
+    snap.splash = (int32_t)(splash_until - now) > 0;
     snap.page = page; snap.sel_on = sel_on; snap.locked = m->locked;
     snap.playing = T->seq.playing; snap.current = (unsigned)(T->seq.current < 0 ? 99 : T->seq.current);
     snap.bpm = m->bpm;
@@ -630,7 +641,7 @@ static void take_snapshot(uint32_t now)
         p = put_fixed(p, mod_rate_hz(page_mod(), m->bpm), 2); p = put_txt(p, " HZ > ");
         put_txt(p, mod_dest_name[mod_dest(page_mod())]);
     } else {
-        p = put_int(p, (int)c); p = put_txt(p, " GRANI  BUFFER "); p = put_int(p, (int)(snap.buffer_seconds + 0.5f)); put_txt(p, " S");
+        p = put_int(p, (int)c); p = put_txt(p, " GRANI  BUFFER "); p = put_fixed(p, snap.buffer_seconds, 2); put_txt(p, " S");
     }
     /* riquadri */
     for (unsigned i = 0; i < 4; ++i) {
@@ -698,6 +709,7 @@ void granular_ui_init(void)
     fm1_controls_read(&c);                              /* scarta i movimenti accumulati */
     prev_buttons = c.buttons; prev_keys = c.keys;
     notice = 0; frame_at = fm1_millis() - 1000u;
+    splash_until = fm1_millis() + 1800u;                /* nome del dispositivo all'accensione */
 }
 
 void granular_ui_control(void)
@@ -718,6 +730,7 @@ void granular_ui_control(void)
     encoders_turned(c.encoders, now);
     prev_buttons = c.buttons; prev_keys = c.keys;
     leds_update(now);
+    if (input) splash_until = now;
     if (input || now - frame_at >= 50u) { frame_at = now; take_snapshot(now); }
     paint();
 }
