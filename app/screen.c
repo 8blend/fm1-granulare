@@ -4,6 +4,9 @@
 #ifndef FM1_GRANULAR
 #define FM1_GRANULAR 1
 #endif
+/* volatile: il compilatore deve tenere anche l'interfaccia originale,
+ * perché la build richiede le sue funzioni SDK (BLE, tuning, progetti). */
+static volatile uint8_t granular_ui_active = FM1_GRANULAR;
 #include "fm_patch.h"
 #include "version.h"
 #include "fm1_engine_control.h"
@@ -1815,10 +1818,10 @@ void groove_screen_init(void)
     draw(&ble);
     paint_flush();
     frame_ms = fm1_millis();
-#if FM1_GRANULAR
-    while (fm1_screen_pending() > 0) { }  /* il logo finisce di trasmettersi */
-    granular_ui_init();
-#endif
+    if (granular_ui_active) {
+        while (fm1_screen_pending() > 0) { }  /* il logo finisce di trasmettersi */
+        granular_ui_init();
+    }
 }
 static void select_track(int delta)
 {
@@ -2574,10 +2577,10 @@ uint16_t *groove_screen_band_buffer(void) { return paint_pixels; }
 
 void groove_screen_control(void)
 {
-#if FM1_GRANULAR
-    granular_ui_control();   /* interfaccia granulare al posto di quella originale */
-    return;
-#endif
+    if (granular_ui_active) {
+        granular_ui_control();   /* interfaccia granulare al posto di quella originale */
+        return;
+    }
     struct fm1_controls controls;
     fm1_controls_read(&controls);
     uint32_t now = fm1_millis(), key_down = controls.keys & ~previous_keys;
