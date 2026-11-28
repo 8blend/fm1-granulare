@@ -35,6 +35,10 @@ static volatile uint8_t keep_index = 0xFF;
 
 void groove_screen_init(void)
 {
+    /* hardware come nell'init originale: scansione del pannello, LED, LCD */
+    fm1_controls_init();
+    for (unsigned key = 0; key < 41; ++key) fm1_led_set(key, 0);
+    fm1_screen_init();
     granular_ui_init();
 }
 
