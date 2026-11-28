@@ -1,0 +1,117 @@
+# Compila e verifica il firmware granulare a ogni push.
+#  - test:      test automatici del motore su Linux
+#  - simulator: simulatore nel browser (una pagina HTML)
+#  - firmware:  firmware + workbench offline su Windows, con il toolchain JieLi 2.5.3
+name: build
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test del motore
+        run: make -C tests test
+      - name: Scenari audio (WAV)
+        run: make -C tests render
+      - uses: actions/upload-artifact@v4
+        with:
+          name: demo-wav
+          path: tests/out/*.wav
+
+  simulator:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain WebAssembly
+        run: sudo apt-get update && sudo apt-get install -y clang lld
+      - name: Simulatore
+        run: sh tools/simulatore/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: simulatore
+          path: tools/simulatore/simulatore_fm1_granulare.html
+
+  firmware:
+    runs-on: windows-latest
+    env:
+      FM1_PI32_TOOLCHAIN: C:\JL\pi32
+      # Archivio sorgente esatto di questo commit (richiesto dalla GPL per il pacchetto)
+      FM1_SOURCE_URL: https://github.com/${{ github.repository }}/archive/${{ github.sha }}.zip
+      CLANG_SHA256: d4bc97cf421c1ccc373dd8924ce88720ff7457b3f1478d15df4aeda6ae923bce
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache toolchain JieLi
+        id: jl
+        uses: actions/cache@v4
+        with:
+          path: C:\JL
+          key: jieli-2.5.3-${{ env.CLANG_SHA256 }}
+
+      - name: Cache WASI SDK
+        uses: actions/cache@v4
+        with:
+          path: build/tools
+          key: wasi-sdk-27
+
+      - name: Installa toolchain JieLi 2.5.3
+        if: steps.jl.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = "$env:RUNNER_TEMP\jl-2.5.3.exe"
+          curl.exe --fail --location --retry 3 --output $exe https://jl-update.oss-cn-shenzhen.aliyuncs.com/2.5.3.exe
+          Write-Host "Installer: $((Get-Item $exe).Length) byte, SHA-256 $((Get-FileHash $exe).Hash)"
+          $target = 'C:\JL\pi32\bin\clang.exe'
+          # 1) installazione silenziosa (NSIS /S, Inno /VERYSILENT)
+          foreach ($a in @('/S /D=C:\JL', '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=C:\JL')) {
+            if (Test-Path $target) { break }
+            Write-Host "Provo: $a"
+            $p = Start-Process -FilePath $exe -ArgumentList $a -PassThru
+            if (!$p.WaitForExit(900000)) { $p.Kill(); Write-Host 'Timeout' }
+          }
+          # 2) altrimenti estrazione con 7-Zip e ricerca della cartella pi32
+          if (!(Test-Path $target)) {
+            Write-Host 'Installazione silenziosa non riuscita: estraggo con 7-Zip'
+            $out = "$env:RUNNER_TEMP\jl"
+            & 7z x $exe "-o$out" -y | Out-Null
+            Get-ChildItem $out -Recurse -Filter *.7z | ForEach-Object { & 7z x $_.FullName "-o$($_.DirectoryName)" -y | Out-Null }
+            $clang = Get-ChildItem $out -Recurse -Filter clang.exe | Where-Object { $_.FullName -match '\\pi32\\bin\\clang\.exe$' } | Select-Object -First 1
+            if (!$clang) { Get-ChildItem $out -Recurse -Depth 3 | Select-Object -First 80 FullName | Format-Table -AutoSize | Out-String -Width 300 | Write-Host; throw 'pi32\bin\clang.exe non trovato nel pacchetto JieLi' }
+            New-Item -ItemType Directory -Force C:\JL | Out-Null
+            Copy-Item -Recurse -Force $clang.Directory.Parent.FullName C:\JL\pi32
+          }
+          $hash = (Get-FileHash $target).Hash.ToLowerInvariant()
+          Write-Host "clang.exe SHA-256: $hash"
+          if ($hash -ne $env:CLANG_SHA256) { throw 'clang.exe non corrisponde alla versione richiesta dall''SDK' }
+
+      - name: Compila firmware e workbench offline
+        shell: pwsh
+        run: |
+          ./sdk/Build.ps1 -Package -Toolchain $env:FM1_PI32_TOOLCHAIN *>&1 | Tee-Object -FilePath build_log.txt
+          if (!(Test-Path build/official-web/FM1-Official-Open-Source.html)) { throw 'Installer non generato' }
+
+      - name: Riepilogo RAM e immagine
+        if: always()
+        shell: pwsh
+        run: |
+          if (Test-Path build/dx7/firmware-report.json) {
+            $r = Get-Content build/dx7/firmware-report.json -Raw | ConvertFrom-Json
+            "### Firmware`n- heap runtime: $($r.runtime_heap_bytes) byte (minimo $($r.minimum_runtime_heap_bytes))`n- immagine app: $($r.app_image_bytes) byte" >> $env:GITHUB_STEP_SUMMARY
+          }
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: firmware-fm1-granulare
+          path: |
+            build/official-web/FM1-Official-Open-Source.html
+            build/dx7/generated/FM1_OFFICIAL_OPEN.fwsc
+            build/*.json
+            build/dx7/*.json
+            build_log.txt
+          if-no-files-found: warn
