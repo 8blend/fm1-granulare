@@ -63,29 +63,27 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
+          # L'installer JieLi e' un Inno Setup 5.5.7: lo estraiamo con innoextract, senza eseguirlo.
           $exe = "$env:RUNNER_TEMP\jl-2.5.3.exe"
-          curl.exe --fail --location --retry 3 --output $exe https://jl-update.oss-cn-shenzhen.aliyuncs.com/2.5.3.exe
-          Write-Host "Installer: $((Get-Item $exe).Length) byte, SHA-256 $((Get-FileHash $exe).Hash)"
-          $target = 'C:\JL\pi32\bin\clang.exe'
-          # 1) installazione silenziosa (NSIS /S, Inno /VERYSILENT)
-          foreach ($a in @('/S /D=C:\JL', '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=C:\JL')) {
-            if (Test-Path $target) { break }
-            Write-Host "Provo: $a"
-            $p = Start-Process -FilePath $exe -ArgumentList $a -PassThru
-            if (!$p.WaitForExit(900000)) { $p.Kill(); Write-Host 'Timeout' }
+          curl.exe --fail --location --retry 3 --silent --show-error --output $exe https://jl-update.oss-cn-shenzhen.aliyuncs.com/2.5.3.exe
+          $sha = (Get-FileHash $exe).Hash.ToLowerInvariant()
+          Write-Host "Installer SHA-256: $sha"
+          if ($sha -ne '399bd518a28e47a7a0394506cebd5bf658748a58cd6b7c02512e24b4b88c5a5e') { throw 'Installer JieLi diverso da quello verificato' }
+          choco install innoextract -y --no-progress | Out-Null
+          $out = "$env:RUNNER_TEMP\jl"
+          innoextract --silent --extract --output-dir $out $exe
+          if ($LASTEXITCODE -ne 0) { throw "innoextract ha restituito $LASTEXITCODE" }
+          $clang = Get-ChildItem $out -Recurse -Filter clang.exe | Where-Object { $_.FullName -match '\\pi32\\bin\\clang\.exe$' } | Select-Object -First 1
+          if (!$clang) {
+            Write-Host 'Struttura estratta (primi livelli):'
+            Get-ChildItem $out -Recurse -Depth 3 -Directory | Select-Object -First 120 -ExpandProperty FullName | Write-Host
+            Get-ChildItem $out -Recurse -Filter clang.exe | Select-Object -ExpandProperty FullName | Write-Host
+            throw 'pi32\bin\clang.exe non trovato nel pacchetto JieLi'
           }
-          # 2) altrimenti estrazione con 7-Zip e ricerca della cartella pi32
-          if (!(Test-Path $target)) {
-            Write-Host 'Installazione silenziosa non riuscita: estraggo con 7-Zip'
-            $out = "$env:RUNNER_TEMP\jl"
-            & 7z x $exe "-o$out" -y | Out-Null
-            Get-ChildItem $out -Recurse -Filter *.7z | ForEach-Object { & 7z x $_.FullName "-o$($_.DirectoryName)" -y | Out-Null }
-            $clang = Get-ChildItem $out -Recurse -Filter clang.exe | Where-Object { $_.FullName -match '\\pi32\\bin\\clang\.exe$' } | Select-Object -First 1
-            if (!$clang) { Get-ChildItem $out -Recurse -Depth 3 | Select-Object -First 80 FullName | Format-Table -AutoSize | Out-String -Width 300 | Write-Host; throw 'pi32\bin\clang.exe non trovato nel pacchetto JieLi' }
-            New-Item -ItemType Directory -Force C:\JL | Out-Null
-            Copy-Item -Recurse -Force $clang.Directory.Parent.FullName C:\JL\pi32
-          }
-          $hash = (Get-FileHash $target).Hash.ToLowerInvariant()
+          Write-Host "Trovato: $($clang.FullName)"
+          New-Item -ItemType Directory -Force C:\JL | Out-Null
+          Copy-Item -Recurse -Force $clang.Directory.Parent.FullName C:\JL\pi32
+          $hash = (Get-FileHash C:\JL\pi32\bin\clang.exe).Hash.ToLowerInvariant()
           Write-Host "clang.exe SHA-256: $hash"
           if ($hash -ne $env:CLANG_SHA256) { throw 'clang.exe non corrisponde alla versione richiesta dall''SDK' }
 
