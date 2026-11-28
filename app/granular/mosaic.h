@@ -1,0 +1,103 @@
+/* SPDX-License-Identifier: GPL-3.0-only
+ * MOSAIC-like: processore granulare ritmico su buffer circolare mono.
+ *
+ * Ispirato al comportamento descritto nel manuale pubblico del Torso S-4
+ * (nessun codice originale). L'ingresso viene scritto di continuo nel
+ * buffer finché non è attivo LOCK; i grani leggono dal buffer e vengono
+ * distribuiti nel campo stereo.
+ *
+ * Tutti i parametri "knob" sono normalizzati 0..1 e vengono letti una volta
+ * per blocco: il task di controllo può scriverli senza lock (float a 32 bit
+ * allineati sono scritture atomiche sul PI32v2). */
+#ifndef MOSAIC_H
+#define MOSAIC_H
+
+#include <stdint.h>
+
+#ifndef MOSAIC_MAX_GRAINS
+#define MOSAIC_MAX_GRAINS 64
+#endif
+#define MOSAIC_PATTERN_STEPS 16
+
+/* Divisioni musicali condivise da RATE e DELAY SYNC (dalla più lenta). */
+enum mosaic_division {
+    MOSAIC_DIV_4_1, MOSAIC_DIV_2_1, MOSAIC_DIV_1_1, MOSAIC_DIV_1_2,
+    MOSAIC_DIV_1_4, MOSAIC_DIV_1_8, MOSAIC_DIV_1_16, MOSAIC_DIV_1_32,
+    MOSAIC_DIV_1_64, MOSAIC_DIV_COUNT
+};
+
+enum mosaic_rate_mode  { MOSAIC_RATE_SYNC, MOSAIC_RATE_FREE };
+enum mosaic_scan_mode  { MOSAIC_SCAN_STRETCH, MOSAIC_SCAN_POSITION,
+                         MOSAIC_SCAN_DELAY_SYNC, MOSAIC_SCAN_DELAY_FREE,
+                         MOSAIC_SCAN_MODE_COUNT };
+enum mosaic_spray_mode { MOSAIC_SPRAY_RANDOM, MOSAIC_SPRAY_RANDOM_MONO,
+                         MOSAIC_SPRAY_WARP, MOSAIC_SPRAY_WARP_MONO,
+                         MOSAIC_SPRAY_MODE_COUNT };
+enum mosaic_wet_mode   { MOSAIC_WET_MIX, MOSAIC_WET_SEND };
+
+/* Pagina 1: PITCH RATE SIZE CONTOUR — Pagina 2: SCAN SPRAY PATTERN WET */
+enum mosaic_param {
+    MOSAIC_PITCH, MOSAIC_RATE, MOSAIC_SIZE, MOSAIC_CONTOUR,
+    MOSAIC_SCAN, MOSAIC_SPRAY, MOSAIC_PATTERN, MOSAIC_WET,
+    MOSAIC_PARAM_COUNT
+};
+
+struct mosaic_grain {
+    float pos;        /* posizione di lettura assoluta nel buffer (frame) */
+    float inc;        /* passo di lettura (rapporto di pitch, segno = verso) */
+    float phase;      /* 0..1 avanzamento nell'inviluppo */
+    float phase_inc;
+    float peak;       /* punto di picco dell'inviluppo (da CONTOUR) */
+    float gain_l, gain_r;
+    uint8_t active;
+};
+
+struct mosaic {
+    /* buffer circolare (allocato dal chiamante: RAM interna su FM-1) */
+    int16_t *buf;
+    uint32_t len;     /* frame */
+    uint32_t write;   /* testina di scrittura */
+    uint32_t filled;  /* frame validi scritti (satura a len) */
+    float sample_rate;
+
+    /* parametri utente 0..1 */
+    volatile float knob[MOSAIC_PARAM_COUNT];
+    volatile uint8_t rate_mode, scan_mode, spray_mode, wet_mode, scale;
+    volatile uint8_t locked;
+    volatile float bpm;
+    float sync_beat;            /* >= 0: transport in corsa, RATE agganciato alla battuta */
+
+    /* stato interno */
+    struct mosaic_grain grain[MOSAIC_MAX_GRAINS];
+    float spawn_timer;          /* frame al prossimo grano */
+    float stretch_age;          /* età (frame dietro la testina) per STRETCH */
+    float warp_value, warp_target, warp_timer;
+    float warp_pan, warp_pan_target;
+    float smooth_gain;          /* compensazione di sovrapposizione */
+    uint32_t rng;
+    uint8_t pattern_step;
+    int8_t pattern[MOSAIC_PATTERN_STEPS]; /* semitoni pseudo-casuali */
+    uint32_t grains_spawned, grains_dropped; /* diagnostica */
+};
+
+/* buf/len: memoria del buffer (int16). seed: rende PATTERN unico per istanza. */
+void mosaic_init(struct mosaic *m, int16_t *buf, uint32_t len,
+                 float sample_rate, uint32_t seed);
+
+/* Elabora n frame. in: mono. out_l/out_r: stereo (sovrascritti).
+ * Il dry viene preso dall'ingresso secondo la modalità WET. */
+void mosaic_process(struct mosaic *m, const float *in,
+                    float *out_l, float *out_r, unsigned n);
+
+/* Valori leggibili per la UI (etichette a schermo). */
+float mosaic_pitch_semitones(const struct mosaic *m);
+float mosaic_size_beats(const struct mosaic *m);
+unsigned mosaic_rate_division(const struct mosaic *m);
+float mosaic_rate_free_hz(const struct mosaic *m);
+unsigned mosaic_active_grains(const struct mosaic *m);
+
+/* Durata in beat di ogni divisione (1 beat = 1/4). */
+extern const float mosaic_division_beats[MOSAIC_DIV_COUNT];
+extern const char *const mosaic_division_name[MOSAIC_DIV_COUNT];
+
+#endif
