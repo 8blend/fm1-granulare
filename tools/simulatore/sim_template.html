@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>FM-1 granulare – simulatore</title>
+<title>Sorso 4 – simulatore</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Condensed:wght@400;600;700&display=swap" rel="stylesheet">
 <style>
@@ -81,11 +81,11 @@ input[type=file]{display:none}
 <body>
 <div id="start"><button class="b" id="power">Accendi l'audio</button></div>
 <main class="band">
-<h1>FM-1 granulare: simulatore</h1>
-<p class="lede">Gira lo stesso codice C del firmware, compilato per il browser. Suona i tasti, gira i knob e guarda i grani muoversi nel buffer.</p>
+<h1>Sorso 4: simulatore</h1>
+<p class="lede">Firmware granulare per M-VAVE FM-1. Gira lo stesso codice C del firmware, compilato per il browser. Suona i tasti, gira i knob e guarda i grani muoversi nel buffer.</p>
 
 <div class="devscroll"><section class="dev" id="dev" aria-label="Frontale FM-1">
- <div class="brand">FM–1 <span>GRANULAR</span></div><span class="mark">POLYPHONIC SYNTHESIZER</span>
+ <div class="brand">SORSO 4 <span>GRANULAR</span></div><span class="mark">POLYPHONIC SYNTHESIZER</span>
  <i class="screw" style="left:2%;top:3%"></i><i class="screw" style="right:2%;top:3%"></i><i class="screw" style="left:2%;bottom:3%"></i><i class="screw" style="right:2%;bottom:3%"></i>
  <div class="bezel"><canvas id="lcd" width="240" height="240" aria-label="Schermo"></canvas></div>
  <div class="cap"><span>1 TRACK / 64 GRAINS</span><span>MOSAIC v0.6</span></div>
@@ -123,7 +123,7 @@ input[type=file]{display:none}
   <p>Tastiera del computer: <kbd>Z</kbd>…<kbd>M</kbd> e <kbd>Q</kbd>…<kbd>U</kbd> per le note, <kbd>Spazio</kbd> per REC/LOCK.</p>
  </div>
 </div>
-<p class="note">Layout del pannello indicativo. Il buffer è di 1,5 s, mono, come sull'FM-1; ARP non è ancora nel motore. I preset salvati restano in questo browser. Il motore in questa pagina è v0.6.</p>
+<p class="note">Layout del pannello indicativo. Il buffer è di 1,25 s, mono, come sull'FM-1; ARP non è ancora nel motore. I preset salvati restano in questo browser. Il motore in questa pagina è v0.6.</p>
 </main>
 
 <script>
@@ -299,7 +299,7 @@ addEventListener("keydown",e=>{if(e.repeat||e.target.tagName==="INPUT")return;if
 addEventListener("keyup",e=>noteOff("k"+e.key.toLowerCase()));
 
 /* ---- audio ---- */
-let ctx=null,node=null,usb=null,usbPos=0;
+let ctx=null,node=null,usb=null,usbPos=0,splashUntil=0;
 async function loadEngine(){
  const bin=Uint8Array.from(atob(WASM_B64),c=>c.charCodeAt(0));
  const {instance}=await WebAssembly.instantiate(bin,{});
@@ -314,6 +314,7 @@ async function loadEngine(){
 function start(){
  if(ctx)return;
  document.getElementById("start").remove();
+ splashUntil=performance.now()+1800;
  const AC=window.AudioContext||window.webkitAudioContext;
  try{ctx=new AC({sampleRate:SR})}catch(_){ctx=new AC()}
  if(ctx.sampleRate!==SR&&E){E.sim_init(ctx.sampleRate,1);for(const pg of ORDER)for(const p of P[pg].k)setParam(p,val[key(p)])}
@@ -380,6 +381,9 @@ function frame(){
  if(E)for(let m=0;m<4;m++){lfoTrace[m].push(E.sim_mod_value(m));lfoTrace[m].shift()}
  const W=cv.width,H=cv.height,u=W/240;g.setTransform(1,0,0,1,0,0);g.fillStyle="#07090a";g.fillRect(0,0,W,H);g.scale(u,u);
  g.font="600 12px 'IBM Plex Sans Condensed',sans-serif";g.textBaseline="top";
+ if(performance.now()<splashUntil){g.textAlign="center";g.fillStyle="#7df2c0";g.font="700 40px 'IBM Plex Sans Condensed',sans-serif";g.fillText("SORSO 4",120,92);
+  g.fillStyle="#8d969b";g.font="600 12px 'IBM Plex Sans Condensed',sans-serif";g.fillText("GRANULARE V0.6",120,142);g.fillStyle="#1d2a26";g.fillRect(60,160,120,1);g.textAlign="left";
+  requestAnimationFrame(frame);return}
  g.fillStyle="#7df2c0";g.fillText(P[page].title,8,7);
  g.fillStyle="#8d969b";g.textAlign="right";g.fillText(Math.round(40+(val["4:0"]??.4375)*160)+" BPM",232,7);g.textAlign="left";
  if(locked){g.fillStyle="#e2402e";g.fillRect(112,6,34,15);g.fillStyle="#fff";g.fillText("LOCK",117,8)}
