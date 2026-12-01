@@ -10,6 +10,14 @@
 #include <stdint.h>
 
 #ifndef FX_DELAY_HALF_FRAMES
+#if defined(__has_include)
+#if __has_include("fm1.h") && !defined(FM1_HOST_TEST)
+/* Sul dispositivo: delay corto per lasciare RAM al sistema (test v0.8) */
+#define FX_DELAY_HALF_FRAMES 4096    /* ~0.18 s totali (8 KB) */
+#endif
+#endif
+#endif
+#ifndef FX_DELAY_HALF_FRAMES
 #define FX_DELAY_HALF_FRAMES 16384   /* campioni a metà frequenza: ~0.74 s totali (32 KB) */
 #endif
 #define FX_VERB_LINES 4

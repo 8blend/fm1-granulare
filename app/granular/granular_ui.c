@@ -84,7 +84,7 @@ static int octave;
 static unsigned save_slot, source_saw = 1;
 static uint32_t prev_buttons, prev_keys, frame_at, notice_until, splash_until;
 #define DEVICE_NAME "SORSO 4"
-#define DEVICE_SUBTITLE "GRANULARE V0.7"
+#define DEVICE_SUBTITLE "GRANULARE V0.8"
 static const char *notice;
 static char notice_buf[24];
 static uint64_t led_cache;
