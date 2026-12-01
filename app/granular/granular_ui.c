@@ -81,10 +81,10 @@ static const char *const fx_time_name[] = { "1/32", "1/16", "1/8T", "1/8", "1/8.
 static struct track *T;
 static unsigned page, sel_on;
 static int octave;
-static unsigned save_slot, source_saw = 1;
+static unsigned save_slot, source_saw = 1, preset_cursor = PRESET_SLOTS - 1;
 static uint32_t prev_buttons, prev_keys, frame_at, notice_until, splash_until;
 #define DEVICE_NAME "SORSO 4"
-#define DEVICE_SUBTITLE "GRANULARE V0.8"
+#define DEVICE_SUBTITLE "GRANULARE V0.8.1"
 static const char *notice;
 static char notice_buf[24];
 static uint64_t led_cache;
@@ -400,10 +400,32 @@ static void keys_changed(uint32_t keys, uint32_t now)
 static void encoders_turned(const int16_t *e, uint32_t now)
 {
     if (e[E_SELECT]) {
-        int p = (int)page + (e[E_SELECT] > 0 ? 1 : -1);
-        set_page((unsigned)((p + PG_COUNT) % PG_COUNT));
+        /* SELECT scorre solo le sottopagine della sezione aperta col pulsante:
+         * HOME 1-2, FX filter/color/space, LFO 1-4. Le sezioni si scelgono coi pulsanti. */
+        unsigned first = page, count = 1;
+        if (page <= PG_G2) { first = PG_G1; count = 2; }
+        else if (page >= PG_FIL && page <= PG_SPC) { first = PG_FIL; count = 3; }
+        else if (page >= PG_LFO1 && page <= PG_LFO4) { first = PG_LFO1; count = 4; }
+        if (count > 1) {
+            int i = (int)(page - first) + (e[E_SELECT] > 0 ? 1 : -1);
+            set_page(first + (unsigned)((i + (int)count) % (int)count));
+        }
     }
-    if (e[E_PRESETS]) T->mosaic.bpm = ge_clampf(T->mosaic.bpm + (float)e[E_PRESETS], 40.0f, 200.0f);
+    if (e[E_PRESETS]) {
+        /* PRESETS: sfoglia e carica i preset salvati (slot vuoti saltati). BPM sta in GLO. */
+        int dir = e[E_PRESETS] > 0 ? 1 : -1;
+        for (unsigned tries = 0; tries < PRESET_SLOTS; ++tries) {
+            preset_cursor = (unsigned)(((int)preset_cursor + dir + PRESET_SLOTS) % PRESET_SLOTS);
+            if (granular_preset_load(preset_cursor)) {
+                char m[24], *q = put_int(m, (int)preset_cursor + 1);
+                q = put_txt(q, " ");
+                put_txt(q, granular_preset_name(preset_cursor));
+                show(m, now);
+                save_slot = preset_cursor;
+                break;
+            }
+        }
+    }
     if (e[E_ALGO]) {
         /* sorgente: sega interna oppure solo ingresso USB (Material muto) */
         source_saw = !source_saw;
