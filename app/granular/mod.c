@@ -73,7 +73,7 @@ GE_AUDIO_CODE float mod_depth(const struct mod *m)
 }
 
 /* sin(2*pi*p) per p in [0,1) usando la sinusoide a quarto d'onda */
-static inline float sin_turn(float p)
+static inline __attribute__((always_inline)) float sin_turn(float p)
 {
     float q = p * 4.0f;
     if (q < 1.0f) return ge_sin_q(q * GE_PI * 0.5f);

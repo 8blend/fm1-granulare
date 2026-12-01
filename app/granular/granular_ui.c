@@ -84,7 +84,7 @@ static int octave;
 static unsigned save_slot, source_saw = 1;
 static uint32_t prev_buttons, prev_keys, frame_at, notice_until, splash_until;
 #define DEVICE_NAME "SORSO 4"
-#define DEVICE_SUBTITLE "GRANULARE V0.6"
+#define DEVICE_SUBTITLE "GRANULARE V0.7"
 static const char *notice;
 static char notice_buf[24];
 static uint64_t led_cache;
@@ -717,6 +717,12 @@ void granular_ui_control(void)
     struct fm1_controls c;
     fm1_controls_read(&c);
     uint32_t now = fm1_millis();
+    granular_poll(now, c.buttons | c.keys);             /* avvio ritardato del motore, preset */
+    if (granular_engine_state() >= 2 && (int32_t)(notice_until - now) < 300) {
+        notice = 0;                                      /* motore spento: lo dice sempre */
+        show(granular_engine_state() == 2 ? "SAFE MODE - AUDIO OFF" : "CPU OVERLOAD - AUDIO OFF", now);
+        splash_until = now;
+    }
     if (groove_master_update(c.knob)) {
         unsigned level = fm1_engine_output_level();
         char m[24], *p = put_txt(m, "MASTER ");

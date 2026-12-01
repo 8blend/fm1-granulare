@@ -101,7 +101,7 @@ GE_AUDIO_CODE static void filter_block(struct fx *f, float *l, float *r, unsigne
 }
 
 /* ---- COLOR: saturazione / wavefolder, tono, riduzione bit e frequenza ---- */
-static inline float fold(float x)
+static inline __attribute__((always_inline)) float fold(float x)
 {
     float t = (x + 1.0f) * 0.25f;
     t -= (float)(int32_t)(t < 0.0f ? t - 1.0f : t);           /* parte frazionaria */
@@ -148,7 +148,7 @@ GE_AUDIO_CODE static void color_block(struct fx *f, float *l, float *r, unsigned
 }
 
 /* ---- SPACE: delay ping-pong + riverbero ---- */
-static inline float delay_read(const struct fx *f, float age_half)
+static inline __attribute__((always_inline)) float delay_read(const struct fx *f, float age_half)
 {
     float p = (float)f->dw - age_half;
     while (p < 0.0f) p += (float)FX_DELAY_HALF_FRAMES;
@@ -160,7 +160,7 @@ static inline float delay_read(const struct fx *f, float age_half)
     return (a + (b - a) * fr) * (1.0f / DELAY_SCALE);
 }
 
-static inline int16_t to_i16(float v, float scale)
+static inline __attribute__((always_inline)) int16_t to_i16(float v, float scale)
 {
     v *= scale;
     return (int16_t)(v > 32767.0f ? 32767.0f : (v < -32768.0f ? -32768.0f : v));

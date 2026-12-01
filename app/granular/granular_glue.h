@@ -21,4 +21,7 @@ int granular_preset_load(unsigned slot);
 const char *granular_preset_name(unsigned slot);
 void granular_set_tempo(float bpm);
 void granular_set_sample(const int16_t *data, uint32_t frames);
+/* task di controllo: avvio ritardato del motore e lettura dei preset */
+void granular_poll(uint32_t now, unsigned buttons_held);
+int granular_engine_state(void);   /* 0 attesa, 1 acceso, 2 modalità sicura */
 #endif

@@ -14,7 +14,7 @@ const char *const mosaic_division_name[MOSAIC_DIV_COUNT] = {
 };
 
 /* sin(x) per x in [0, pi/2], errore < 2e-4 */
-static inline float sin_q(float x)
+static inline __attribute__((always_inline)) float sin_q(float x)
 {
     float x2 = x * x;
     return x * (1.0f - x2 * (1.0f / 6.0f - x2 * (1.0f / 120.0f - x2 * (1.0f / 5040.0f))));
@@ -31,7 +31,7 @@ static void build_env_table(void)
 }
 
 /* Guadagni equal-power per pan in [-1,1]. */
-static inline void pan_gains(float pan, float *l, float *r)
+static inline __attribute__((always_inline)) void pan_gains(float pan, float *l, float *r)
 {
     float a = (ge_clampf(pan, -1.0f, 1.0f) + 1.0f) * (GE_PI * 0.25f); /* 0..pi/2 */
     *r = sin_q(a);
@@ -103,7 +103,7 @@ unsigned mosaic_active_grains(const struct mosaic *m)
     return c;
 }
 
-static inline float wrap_pos(float p, float len)
+static inline __attribute__((always_inline)) float wrap_pos(float p, float len)
 {
     while (p >= len) p -= len;
     while (p < 0.0f) p += len;

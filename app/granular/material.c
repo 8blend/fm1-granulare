@@ -90,7 +90,7 @@ GE_AUDIO_CODE void material_all_off(struct material *m)
 }
 
 /* polyBLEP: correzione delle discontinuità del dente di sega */
-static inline float poly_blep(float t, float dt)
+static inline __attribute__((always_inline)) float poly_blep(float t, float dt)
 {
     if (t < dt) { t /= dt; return t + t - t * t - 1.0f; }
     if (t > 1.0f - dt) { t = (t - 1.0f) / dt; return t * t + t + t + 1.0f; }

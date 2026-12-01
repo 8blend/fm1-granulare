@@ -33,6 +33,22 @@ static int16_t mosaic_buffer[GRANULAR_BUFFER_FRAMES] __attribute__((aligned(4)))
 static struct track track;
 static int32_t usb_in[FM1_BLOCK_WORDS] __attribute__((aligned(32)));
 static volatile uint8_t ready; /* l'ISR audio può partire prima dell'init */
+/* Avvio sicuro: il motore si accende GRANULAR_START_MS dopo il primo giro del
+ * task di controllo. Tenendo premuto un tasto all'accensione resta spento
+ * (modalità sicura: interfaccia e USB attivi, si può reinstallare). */
+#ifndef GRANULAR_START_MS
+#define GRANULAR_START_MS 2500u
+#endif
+enum { ENGINE_WAIT = 0, ENGINE_ON = 1, ENGINE_SAFE = 2, ENGINE_OVERLOAD = 3 };
+static volatile uint8_t engine_state;
+static uint32_t boot_at;
+/* Guardia CPU: il task di controllo incrementa control_tick a ogni giro. Se
+ * l'audio vede lo stesso valore per ~1 s di blocchi, il motore sta rubando
+ * tutto il tempo alla CPU: l'ISR lo spegne da sola, così schermo e USB
+ * tornano a funzionare (e si può reinstallare). */
+#define GUARD_BLOCKS ((uint32_t)FM1_SAMPLE_RATE / FM1_BLOCK_FRAMES)
+static volatile uint32_t control_tick;
+static uint32_t guard_seen, guard_blocks;
 
 /* ---- coda note: task di controllo (produttore) -> ISR audio (consumatore) ---- */
 #define NOTE_QUEUE 32u
@@ -162,17 +178,30 @@ static struct ge_bank bank_ram, bank_tmp;
 static uint32_t bank_offset;
 static uint8_t bank_sector;   /* settore con la copia più recente */
 
-static void presets_init(void)
+/* Lettura dei preset: MAI durante l'init (la flash si legge solo dal task di
+ * controllo, a interrupt attivi; l'init gira prima). Come groove_project_poll
+ * dell'originale: si riprova finché la flash risponde FM1_FLASH_BUSY. */
+static volatile uint8_t presets_state;   /* 0 = da leggere, 1 = pronti, 2 = flash non usabile */
+
+static void presets_poll(void)
 {
+    if (presets_state) return;
     uint32_t size = fm1_flash_size();
-    bank_offset = size >= (uint32_t)GROOVE_FLASH_BYTES + 2u * FM1_FLASH_SECTOR_BYTES
-                ? (uint32_t)GROOVE_FLASH_BYTES : (uint32_t)GROOVE_LIBRARY_OFFSET;
-    int ra = size ? fm1_flash_read(bank_offset, &bank_ram, sizeof bank_ram) : -1;
-    int rb = size ? fm1_flash_read(bank_offset + FM1_FLASH_SECTOR_BYTES, &bank_tmp, sizeof bank_tmp) : -1;
-    const struct ge_bank *best = bank_pick(ra ? 0 : &bank_ram, rb ? 0 : &bank_tmp);
-    if (best == &bank_tmp) { bank_ram = bank_tmp; bank_sector = 1; }
-    else if (best == &bank_ram) bank_sector = 0;
-    else { bank_factory(&bank_ram, &track); bank_sector = 1; } /* primo avvio: fabbrica, non scritto */
+    if (!size) { presets_state = 2; return; }
+    uint32_t off = size >= (uint32_t)GROOVE_FLASH_BYTES + 2u * FM1_FLASH_SECTOR_BYTES
+                 ? (uint32_t)GROOVE_FLASH_BYTES : (uint32_t)GROOVE_LIBRARY_OFFSET;
+    int ra = fm1_flash_read(off, &bank_tmp, sizeof bank_tmp);
+    if (ra == FM1_FLASH_BUSY) return;
+    const int a_ok = !ra && bank_valid(&bank_tmp);
+    static struct ge_bank bank_b;
+    int rb = fm1_flash_read(off + FM1_FLASH_SECTOR_BYTES, &bank_b, sizeof bank_b);
+    if (rb == FM1_FLASH_BUSY) return;
+    const struct ge_bank *best = bank_pick(a_ok ? &bank_tmp : 0, rb ? 0 : &bank_b);
+    if (best == &bank_b) { bank_ram = bank_b; bank_sector = 1; }
+    else if (best == &bank_tmp) { bank_ram = bank_tmp; bank_sector = 0; }
+    else bank_sector = 1;                                  /* niente in flash: restano quelli di fabbrica */
+    bank_offset = off;
+    presets_state = 1;
 }
 
 /* SAVE: salva lo stato attuale nello slot (0..7). 0 = ok, <0 errore flash. */
@@ -180,14 +209,22 @@ int granular_preset_save(unsigned slot)
 {
     static const char names[PRESET_SLOTS][PRESET_NAME] = {
         "USER 1", "USER 2", "USER 3", "USER 4", "USER 5", "USER 6", "USER 7", "USER 8" };
-    if (slot >= PRESET_SLOTS || !bank_offset) return -1;
+    if (slot >= PRESET_SLOTS || presets_state != 1 || !bank_offset) return -1;
     preset_capture(&track, &bank_ram.slot[slot], names[slot]);
     bank_seal(&bank_ram);
     uint8_t target = (uint8_t)(bank_sector ^ 1u);       /* mai sopra la copia buona */
     uint32_t off = bank_offset + target * FM1_FLASH_SECTOR_BYTES;
+    /* motore fermo durante erase/write: l'ISR non deve girare mentre la flash
+     * è occupata (stessa regola del codice audio originale) */
+    const uint8_t was = ready;
+    ready = 0;
+    __asm__ volatile("" ::: "memory");
     int r = fm1_flash_erase(off);
     if (!r) r = fm1_flash_write(off, &bank_ram, sizeof bank_ram);
     if (!r) bank_sector = target;
+    guard_blocks = 0;
+    __asm__ volatile("" ::: "memory");
+    ready = was;
     return r;
 }
 
@@ -218,16 +255,45 @@ void granular_init(void)
     track.material.env_knob[ENV_RELEASE] = 0.55f;
     track.fx.knob[FX_SMIX] = 0.3f;               /* un po' di delay/riverbero */
     track_capture_base(&track);                  /* i valori sopra diventano i knob */
-    presets_init();                              /* prima che l'audio parta */
-    __asm__ volatile("" ::: "memory");
-    ready = 1;
+    bank_factory(&bank_ram, &track);             /* preset di fabbrica in RAM, niente flash qui */
+    bank_offset = 0; bank_sector = 1; presets_state = 0;
+    /* Il motore audio NON parte qui: lo accende granular_poll() dal task di
+     * controllo dopo l'avvio (USB e schermo già attivi). Così un problema del
+     * motore non può più bloccare l'FM-1 prima che sia raggiungibile via USB. */
+    engine_state = ENGINE_WAIT;
 }
+
+/* Task di controllo, a ogni giro (da granular_ui_control). */
+void granular_poll(uint32_t now, unsigned buttons_held)
+{
+    ++control_tick;
+    if (!boot_at) boot_at = now ? now : 1u;
+    uint32_t age = now - boot_at;
+    if (engine_state == ENGINE_WAIT) {
+        if (buttons_held && age < 1200u) { engine_state = ENGINE_SAFE; return; } /* tasto tenuto all'accensione */
+        if (!presets_state && age >= 8000u) presets_state = 2;   /* flash muta: preset di fabbrica */
+        /* parte a flash ferma: preset letti e banco sample del sistema caricato */
+        const int flash_idle = presets_state && (groove_samples_status() != 1 || age >= 12000u);
+        if (age >= GRANULAR_START_MS && flash_idle) {
+            __asm__ volatile("" ::: "memory");
+            ready = 1;
+            engine_state = ENGINE_ON;
+        }
+    }
+    if (age >= 500u) presets_poll();                       /* flash: solo a motore spento */
+}
+int granular_engine_state(void) { return engine_state; }
 
 /* Da chiamare al posto del mix originale, nell'ISR audio, una volta per blocco.
  * output: FM1_BLOCK_WORDS campioni Q23 interleaved (contiene l'uscita FM,
  * che viene ignorata). */
 FM1_AUDIO_CODE void granular_output_mix(int32_t *output)
 {
+    if (ready) {
+        uint32_t tick = control_tick;
+        if (tick != guard_seen) { guard_seen = tick; guard_blocks = 0; }
+        else if (++guard_blocks > GUARD_BLOCKS) { ready = 0; engine_state = ENGINE_OVERLOAD; }
+    }
     if (!ready) {
         for (unsigned i = 0; i < FM1_BLOCK_WORDS; ++i) output[i] = 0;
         return;

@@ -22,13 +22,13 @@
 
 #define GE_PI 3.14159265358979f
 
-static inline float ge_clampf(float x, float lo, float hi)
+static inline __attribute__((always_inline)) float ge_clampf(float x, float lo, float hi)
 {
     return x < lo ? lo : (x > hi ? hi : x);
 }
 
 /* xorshift32: veloce, deterministico, mai zero. */
-static inline uint32_t ge_rand_u32(uint32_t *state)
+static inline __attribute__((always_inline)) uint32_t ge_rand_u32(uint32_t *state)
 {
     uint32_t x = *state;
     x ^= x << 13;
@@ -39,19 +39,19 @@ static inline uint32_t ge_rand_u32(uint32_t *state)
 }
 
 /* Uniforme in [-1, 1). */
-static inline float ge_rand_bi(uint32_t *state)
+static inline __attribute__((always_inline)) float ge_rand_bi(uint32_t *state)
 {
     return (float)(int32_t)ge_rand_u32(state) * (1.0f / 2147483648.0f);
 }
 
 /* Uniforme in [0, 1). */
-static inline float ge_rand_uni(uint32_t *state)
+static inline __attribute__((always_inline)) float ge_rand_uni(uint32_t *state)
 {
     return (float)(ge_rand_u32(state) >> 8) * (1.0f / 16777216.0f);
 }
 
 /* 2^(x) approssimato (errore < 0.1 cent nel range usato), senza libm. */
-static inline float ge_exp2f(float x)
+static inline __attribute__((always_inline)) float ge_exp2f(float x)
 {
     if (x < -30.0f) return 0.0f;
     if (x > 30.0f) x = 30.0f;
@@ -66,7 +66,7 @@ static inline float ge_exp2f(float x)
 }
 
 /* 1/sqrt(x) per x > 0 (due passi di Newton, errore < 1e-5) */
-static inline float ge_rsqrtf(float x)
+static inline __attribute__((always_inline)) float ge_rsqrtf(float x)
 {
     union { float f; uint32_t i; } u = { x };
     u.i = 0x5f3759dfu - (u.i >> 1);
@@ -76,13 +76,13 @@ static inline float ge_rsqrtf(float x)
     return y;
 }
 
-static inline float ge_semitones_to_ratio(float semitones)
+static inline __attribute__((always_inline)) float ge_semitones_to_ratio(float semitones)
 {
     return ge_exp2f(semitones * (1.0f / 12.0f));
 }
 
 /* Saturazione morbida (approssimazione di tanh), satura a ±1 oltre |x|=3. */
-static inline float ge_soft_clip(float x)
+static inline __attribute__((always_inline)) float ge_soft_clip(float x)
 {
     if (x > 3.0f) return 1.0f;
     if (x < -3.0f) return -1.0f;
@@ -91,14 +91,14 @@ static inline float ge_soft_clip(float x)
 }
 
 /* sin(x) per x in [0, pi/2], errore < 2e-4 */
-static inline float ge_sin_q(float x)
+static inline __attribute__((always_inline)) float ge_sin_q(float x)
 {
     float x2 = x * x;
     return x * (1.0f - x2 * (1.0f / 6.0f - x2 * (1.0f / 120.0f - x2 * (1.0f / 5040.0f))));
 }
 
 /* x mod y per y > 0, risultato in [0, y) */
-static inline float ge_fmodf(float x, float y)
+static inline __attribute__((always_inline)) float ge_fmodf(float x, float y)
 {
     float q = x / y;
     int32_t i = (int32_t)q;
