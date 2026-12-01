@@ -37,6 +37,16 @@ jobs:
 
   firmware:
     runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # granulare: il nostro firmware. stock: firmware open M-VAVE originale, senza
+          # modifiche (test per capire se il problema e' nel kit o nel codice granulare)
+          - variant: granulare
+            artifact: firmware-fm1-granulare
+          - variant: stock
+            artifact: firmware-stock-test
     env:
       FM1_PI32_TOOLCHAIN: C:\JL\pi32
       # Archivio sorgente esatto di questo commit (richiesto dalla GPL per il pacchetto)
@@ -90,6 +100,13 @@ jobs:
           Write-Host "clang.exe SHA-256: $hash"
           if ($hash -ne $env:CLANG_SHA256) { throw 'clang.exe non corrisponde alla versione richiesta dall''SDK' }
 
+      - name: Variante stock (sorgenti originali M-VAVE)
+        if: matrix.variant == 'stock'
+        shell: pwsh
+        run: |
+          Copy-Item tools/stock/audio_output.c, tools/stock/midi_router.c, tools/stock/screen.c app/ -Force
+          Remove-Item app/granular -Recurse -Force
+
       - name: Compila firmware e workbench offline
         shell: pwsh
         run: |
@@ -108,10 +125,12 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: firmware-fm1-granulare
+          name: ${{ matrix.artifact }}
           path: |
             build/official-web/FM1-Official-Open-Source.html
             build/dx7/generated/FM1_OFFICIAL_OPEN.fwsc
+            build/dx7/sdk.elf
+            build/dx7/*.map
             build/*.json
             build/dx7/*.json
             build_log.txt
