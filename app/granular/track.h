@@ -28,7 +28,7 @@ struct track {
     float scratch_l[TRACK_MAX_BLOCK], scratch_r[TRACK_MAX_BLOCK];
 };
 
-void track_init(struct track *t, int16_t *mosaic_buf, uint32_t mosaic_frames,
+void track_init(struct track *t, mosaic_sample_t *mosaic_buf, uint32_t mosaic_frames,
                 float sample_rate, uint32_t seed);
 
 /* Rende n frame (n <= TRACK_MAX_BLOCK) in Q23 stereo interleaved, come vuole

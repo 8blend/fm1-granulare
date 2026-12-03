@@ -31,7 +31,7 @@ void track_capture_base(struct track *t)
     for (unsigned d = 1; d < DEST_COUNT; ++d) t->base[d] = *dest_ptr(t, d);
 }
 
-void track_init(struct track *t, int16_t *mosaic_buf, uint32_t mosaic_frames,
+void track_init(struct track *t, mosaic_sample_t *mosaic_buf, uint32_t mosaic_frames,
                 float sample_rate, uint32_t seed)
 {
     material_init(&t->material, sample_rate);

@@ -42,6 +42,35 @@ enum mosaic_param {
     MOSAIC_PARAM_COUNT
 };
 
+/* Campioni del buffer. Sul dispositivo: mu-law a 8 bit (G.711), doppia durata
+ * a parità di RAM; su PC (test, simulatore): int16. */
+#ifndef MOSAIC_ULAW
+#if defined(__has_include)
+#if __has_include("fm1.h") && !defined(FM1_HOST_TEST)
+#define MOSAIC_ULAW 1
+#endif
+#endif
+#endif
+#if MOSAIC_ULAW
+typedef uint8_t mosaic_sample_t;
+extern int16_t mosaic_ulaw_dec[256];
+static inline __attribute__((always_inline)) int mosaic_load(const mosaic_sample_t *b, uint32_t i)
+{ return mosaic_ulaw_dec[b[i]]; }
+static inline __attribute__((always_inline)) mosaic_sample_t mosaic_enc(int pcm)
+{
+    int sign = (pcm >> 8) & 0x80, e = 7, mask = 0x4000;
+    if (sign) pcm = -pcm;
+    if (pcm > 32635) pcm = 32635;
+    pcm += 0x84;
+    while (e > 0 && !(pcm & mask)) { --e; mask >>= 1; }
+    return (mosaic_sample_t)~(sign | (e << 4) | ((pcm >> (e + 3)) & 0x0f));
+}
+#else
+typedef int16_t mosaic_sample_t;
+static inline __attribute__((always_inline)) int mosaic_load(const mosaic_sample_t *b, uint32_t i) { return b[i]; }
+static inline __attribute__((always_inline)) mosaic_sample_t mosaic_enc(int pcm) { return (mosaic_sample_t)pcm; }
+#endif
+
 struct mosaic_grain {
     float pos;        /* posizione di lettura assoluta nel buffer (frame) */
     float inc;        /* passo di lettura (rapporto di pitch, segno = verso) */
@@ -54,7 +83,7 @@ struct mosaic_grain {
 
 struct mosaic {
     /* buffer circolare (allocato dal chiamante: RAM interna su FM-1) */
-    int16_t *buf;
+    mosaic_sample_t *buf;
     uint32_t len;     /* frame */
     uint32_t write;   /* testina di scrittura */
     uint32_t filled;  /* frame validi scritti (satura a len) */
@@ -81,7 +110,7 @@ struct mosaic {
 };
 
 /* buf/len: memoria del buffer (int16). seed: rende PATTERN unico per istanza. */
-void mosaic_init(struct mosaic *m, int16_t *buf, uint32_t len,
+void mosaic_init(struct mosaic *m, mosaic_sample_t *buf, uint32_t len,
                  float sample_rate, uint32_t seed);
 
 /* Elabora n frame. in: mono. out_l/out_r: stereo (sovrascritti).

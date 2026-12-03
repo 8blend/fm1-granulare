@@ -49,6 +49,7 @@ void preset_capture(const struct track *t, struct ge_preset *p, const char *name
     p->bpm_x10 = (uint16_t)(ge_clampf(t->mosaic.bpm, 20.0f, 300.0f) * 10.0f + 0.5f);
     p->input_gain = q16(t->input_gain);
     p->level = q16(t->level);
+    p->reserved = (uint16_t)(0x5700u | t->material.wave);   /* forma d'onda (0x57 = presente) */
 }
 
 int preset_valid(const struct ge_preset *p)
@@ -83,8 +84,10 @@ int preset_apply(struct track *t, const struct ge_preset *p)
     }
     for (unsigned k = 0; k < SEQ_PARAM_COUNT; ++k) t->seq.knob[k] = uq16(p->seq_knob[k]);
     t->mosaic.bpm = (float)p->bpm_x10 * 0.1f;
-    t->input_gain = uq16(p->input_gain);
-    /* level non si applica: il volume resta quello del MASTER */
+    if ((p->reserved >> 8) == 0x57u && (p->reserved & 0xffu) < WAVE_COUNT) t->material.wave = (uint8_t)(p->reserved & 0xffu);
+    /* input_gain e level non si applicano: l'ingresso USB (GLO > INGR.USB) e il
+     * volume (MASTER) sono impostazioni dello strumento, non del suono. Prima i
+     * preset di fabbrica avevano ingresso 0 e caricarli zittiva l'audio USB. */
     return 1;
 }
 

@@ -32,8 +32,9 @@ enum { E_SELECT, E_ALGO, E_K1, E_K2, E_K3, E_K4, E_PRESETS };
 
 /* ---------------------------------------------------------------- pagine */
 enum page { PG_G1, PG_G2, PG_MAT, PG_ENV, PG_FIL, PG_COL, PG_SPC,
-            PG_LFO1, PG_LFO2, PG_LFO3, PG_LFO4, PG_SEQ, PG_SAVE, PG_GLO, PG_COUNT };
-enum kind { K_NONE, K_DEST, K_ENV, K_MOD, K_SEQ, K_SEQNOTE, K_SLOT, K_BPM, K_INPUT, K_VOLUME };
+            PG_LFO1, PG_LFO2, PG_LFO3, PG_LFO4, PG_SEQ, PG_SAVE, PG_GLO, PG_MIDI, PG_ARP, PG_COUNT };
+enum kind { K_NONE, K_DEST, K_ENV, K_MOD, K_SEQ, K_SEQNOTE, K_SLOT, K_BPM, K_INPUT, K_VOLUME,
+            K_MIDICH, K_SYNC, K_BATT, K_ARP };
 enum mode { M_NONE, M_SCALE, M_RATE, M_SCAN, M_SPRAY, M_WET, M_LOOP, M_FILTER, M_COLOR,
             M_TIME, M_LFORATE, M_RETRIG };
 
@@ -45,7 +46,7 @@ static const struct page_def pages[PG_COUNT] = {
                                  {"SIZE",K_DEST,DEST_SIZE,0}, {"CONTOUR",K_DEST,DEST_CONTOUR,0} } },
     [PG_G2]  = { "GRANULAR 2", { {"SCAN",K_DEST,DEST_SCAN,M_SCAN}, {"SPRAY",K_DEST,DEST_SPRAY,M_SPRAY},
                                  {"PATTERN",K_DEST,DEST_PATTERN,0}, {"WET",K_DEST,DEST_WET,M_WET} } },
-    [PG_MAT] = { "MATERIAL",   { {"PITCH",K_DEST,DEST_M_PITCH,0}, {"START",K_DEST,DEST_M_START,0},
+    [PG_MAT] = { "MATERIAL",   { {"PITCH",K_DEST,DEST_M_PITCH,0}, {"START/WT",K_DEST,DEST_M_START,0},
                                  {"LENGTH",K_DEST,DEST_M_LENGTH,0}, {"LOOP",K_DEST,DEST_M_LOOP,M_LOOP} } },
     [PG_ENV] = { "ENV",        { {"ATTACK",K_ENV,0,0}, {"DECAY",K_ENV,1,0}, {"SUSTAIN",K_ENV,2,0}, {"RELEASE",K_ENV,3,0} } },
     [PG_FIL] = { "FX FILTER",  { {"CUTOFF",K_DEST,DEST_CUTOFF,M_FILTER}, {"RESO",K_DEST,DEST_RESO,0},
@@ -63,6 +64,9 @@ static const struct page_def pages[PG_COUNT] = {
     [PG_SAVE] = { "SAVE",      { {"SLOT",K_SLOT,0,0}, {"",K_NONE,0,0}, {"",K_NONE,0,0}, {"",K_NONE,0,0} } },
     [PG_GLO] = { "GLOBAL",     { {"BPM",K_BPM,0,0}, {"INGR.USB",K_INPUT,0,0},
                                  {"MATERIAL",K_DEST,DEST_M_LEVEL,0}, {"VOLUME",K_VOLUME,0,0} } },
+    [PG_MIDI] = { "MIDI",      { {"CANALE IN",K_MIDICH,0,0}, {"SYNC",K_SYNC,0,0},
+                                 {"",K_NONE,0,0}, {"BATTERIA",K_BATT,0,0} } },
+    [PG_ARP] = { "ARP",        { {"MODO",K_ARP,0,0}, {"RATE",K_ARP,1,0}, {"OTTAVE",K_ARP,2,0}, {"GATE",K_ARP,3,0} } },
 };
 
 static const char *const scale_name[] = { "CROMATICA", "MAGGIORE", "MINORE", "PENTA MAG", "PENTA MIN", "QUINTE", "OTTAVE" };
@@ -76,15 +80,27 @@ static const char *const color_name[] = { "SOFT", "FOLD" };
 static const char *const retrig_name[] = { "FREE RUN", "RETRIG" };
 static const char *const note_name[12] = { "C","C#","D","D#","E","F","F#","G","G#","A","A#","B" };
 static const char *const fx_time_name[] = { "1/32", "1/16", "1/8T", "1/8", "1/8.", "1/4" };
+static const char *const arp_mode_name[] = { "OFF", "SU", "GIU", "SU-GIU", "SU-GIU+", "CASUALE", "COME SUONI", "ACCORDO" };
+static const char *const arp_rate_name[] = { "1/4", "1/8", "1/8T", "1/16", "1/16T", "1/32" };
 
 /* ---------------------------------------------------------------- stato UI */
 static struct track *T;
 static unsigned page, sel_on;
 static int octave;
 static unsigned save_slot, source_saw = 1, preset_cursor = PRESET_SLOTS - 1;
+/* Batteria: ADC 0..1023 dal pannello, mediato. La scala in percentuale è una
+ * stima da tarare (pagina MIDI, KNOB 4 mostra il valore grezzo). */
+#define BATT_EMPTY 560.0f
+#define BATT_FULL  660.0f
+static float batt_adc;
+static unsigned batt_percent(void)
+{
+    float p = (batt_adc - BATT_EMPTY) / (BATT_FULL - BATT_EMPTY);
+    return (unsigned)(ge_clampf(p, 0.0f, 1.0f) * 100.0f + 0.5f);
+}
 static uint32_t prev_buttons, prev_keys, frame_at, notice_until, splash_until;
 #define DEVICE_NAME "SORSO 4"
-#define DEVICE_SUBTITLE "GRANULARE V0.8.1"
+#define DEVICE_SUBTITLE "GRANULARE V0.9.3"
 static const char *notice;
 static char notice_buf[24];
 static uint64_t led_cache;
@@ -92,7 +108,7 @@ static int16_t key_note[27];
 
 /* fotografia per il disegno, presa al massimo ogni 50 ms */
 static struct {
-    unsigned page, sel_on, locked, playing, current, grains, pending, splash;
+    unsigned page, sel_on, locked, playing, current, grains, pending, splash, batt, ext_sync;
     float bpm, fill, buffer_seconds;
     uint8_t wave[112];
     uint8_t gx[MOSAIC_MAX_GRAINS], gy[MOSAIC_MAX_GRAINS], gs[MOSAIC_MAX_GRAINS];
@@ -172,6 +188,13 @@ static float knob_get(const struct knob *k)
     case K_BPM:     return (T->mosaic.bpm - 40.0f) / 160.0f;
     case K_INPUT:   return T->input_gain;
     case K_VOLUME:  return T->level;
+    case K_MIDICH:  return (float)granular_midi_channel() / 16.0f;
+    case K_SYNC:    return (float)granular_sync_external();
+    case K_BATT:    return (float)batt_percent() / 100.0f;
+    case K_ARP: {
+        unsigned m, r, o; float g; granular_arp_get(&m, &r, &o, &g);
+        return k->idx == 0 ? (float)m / 7.0f : k->idx == 1 ? (float)r / 5.0f : k->idx == 2 ? (float)(o - 1) / 3.0f : g;
+    }
     }
     return 0.0f;
 }
@@ -197,12 +220,15 @@ static unsigned knob_steps(const struct knob *k)
     if (k->kind == K_SEQ && k->idx == SEQ_LENGTH) return SEQ_STEPS;
     if (k->kind == K_SLOT) return PRESET_SLOTS;
     if (k->kind == K_BPM) return 161;
+    if (k->kind == K_MIDICH) return 17;
+    if (k->kind == K_SYNC) return 2;
+    if (k->kind == K_ARP) return k->idx == 0 ? 8 : k->idx == 1 ? 6 : k->idx == 2 ? 4 : 0;
     return 0;
 }
 
 static void knob_turn(const struct knob *k, int detents)
 {
-    if (k->kind == K_NONE || !detents) return;
+    if (k->kind == K_NONE || k->kind == K_BATT || !detents) return;
     if (k->kind == K_SEQNOTE) {
         int n = (int)T->seq.note[T->seq.selected] + detents;
         T->seq.note[T->seq.selected] = (uint8_t)(n < 24 ? 24 : n > 96 ? 96 : n);
@@ -234,6 +260,17 @@ static void knob_turn(const struct knob *k, int detents)
     case K_BPM:    T->mosaic.bpm = 40.0f + v * 160.0f; break;
     case K_INPUT:  T->input_gain = v; break;
     case K_VOLUME: T->level = v; break;
+    case K_MIDICH: granular_midi_set_channel((unsigned)(v * 16.0f + 0.5f)); break;
+    case K_SYNC:   granular_sync_set_external(v > 0.5f); break;
+    case K_ARP: {
+        unsigned m, r, o; float g; granular_arp_get(&m, &r, &o, &g);
+        if (k->idx == 0) m = (unsigned)(v * 7.0f + 0.5f);
+        else if (k->idx == 1) r = (unsigned)(v * 5.0f + 0.5f);
+        else if (k->idx == 2) o = 1u + (unsigned)(v * 3.0f + 0.5f);
+        else g = v;
+        granular_arp_set(m, r, o, g);
+        break;
+    }
     }
 }
 
@@ -269,6 +306,17 @@ static void knob_value_text(const struct knob *k, char *o)
     case K_SLOT: { char *p = put_txt(o, "#"); put_int(p, (int)save_slot + 1); return; }
     case K_BPM: put_int(o, (int)(T->mosaic.bpm + 0.5f)); return;
     case K_INPUT: case K_VOLUME: fmt_percent(o, v); return;
+    case K_MIDICH: { unsigned c = granular_midi_channel(); if (!c) put_txt(o, "OMNI"); else { char *p = put_txt(o, "CH "); put_int(p, (int)c); } return; }
+    case K_SYNC: put_txt(o, granular_sync_external() ? "ESTERNO" : "INTERNO"); return;
+    case K_BATT: { char *p = put_int(o, (int)batt_percent()); p = put_txt(p, "% "); put_int(p, (int)(batt_adc + 0.5f)); return; }
+    case K_ARP: {
+        unsigned m, r, oc; float g; granular_arp_get(&m, &r, &oc, &g);
+        if (k->idx == 0) put_txt(o, arp_mode_name[m]);
+        else if (k->idx == 1) put_txt(o, arp_rate_name[r]);
+        else if (k->idx == 2) put_int(o, (int)oc);
+        else fmt_percent(o, g);
+        return;
+    }
     case K_SEQ:
         if (k->idx == SEQ_LENGTH) { char *p = put_int(o, (int)seq_length(&T->seq)); put_txt(p, " PASSI"); }
         else if (k->idx == SEQ_GATE) fmt_percent(o, seq_gate(&T->seq));
@@ -350,7 +398,13 @@ static void buttons_pressed(uint32_t down, uint32_t now)
     if (down & BTN(B_HOME)) set_page(page == PG_G1 ? PG_G2 : PG_G1);
     if (down & BTN(B_EDIT)) set_page(PG_MAT);
     if (down & BTN(B_ENV))  set_page(PG_ENV);
-    if (down & BTN(B_GLO))  set_page(PG_GLO);
+    if (down & BTN(B_GLO))  set_page(page == PG_GLO ? PG_MIDI : PG_GLO);
+    if (down & BTN(B_ARP)) {
+        if (page == PG_ARP) {                              /* ARP di nuovo: HOLD acceso/spento */
+            granular_arp_set_hold(!granular_arp_hold());
+            show(granular_arp_hold() ? "HOLD ON" : "HOLD OFF", now);
+        } else set_page(PG_ARP);
+    }
     if (down & BTN(B_SEQ))  set_page(PG_SEQ);
     if (down & BTN(B_FX))   set_page(page == PG_FIL ? PG_COL : page == PG_COL ? PG_SPC : PG_FIL);
     if (down & BTN(B_LFO))  set_page(page >= PG_LFO1 && page <= PG_LFO3 ? page + 1 : PG_LFO1);
@@ -406,6 +460,7 @@ static void encoders_turned(const int16_t *e, uint32_t now)
         if (page <= PG_G2) { first = PG_G1; count = 2; }
         else if (page >= PG_FIL && page <= PG_SPC) { first = PG_FIL; count = 3; }
         else if (page >= PG_LFO1 && page <= PG_LFO4) { first = PG_LFO1; count = 4; }
+        else if (page == PG_GLO || page == PG_MIDI) { first = PG_GLO; count = 2; }
         if (count > 1) {
             int i = (int)(page - first) + (e[E_SELECT] > 0 ? 1 : -1);
             set_page(first + (unsigned)((i + (int)count) % (int)count));
@@ -427,11 +482,24 @@ static void encoders_turned(const int16_t *e, uint32_t now)
         }
     }
     if (e[E_ALGO]) {
-        /* sorgente: sega interna oppure solo ingresso USB (Material muto) */
-        source_saw = !source_saw;
+        /* ALGORITHM: forma d'onda dell'oscillatore interno, oppure SOLO USB
+         * (oscillatore muto: nel buffer entra solo l'audio da PC/telefono). */
+        static const char *const names[WAVE_COUNT + 1] = {
+            "OSC: SEGA", "OSC: QUADRA", "OSC: TRIANGOLO", "OSC: SINUSOIDE",
+            "OSC: RUMORE", "OSC: WAVETABLE", "SORGENTE: SOLO USB" };
+        unsigned cur = source_saw ? T->material.wave : WAVE_COUNT;
+        if (cur > WAVE_COUNT) cur = 0;
+        cur = (cur + (e[E_ALGO] > 0 ? 1u : WAVE_COUNT)) % (WAVE_COUNT + 1u);
         T->material.source = MATERIAL_SAW;
-        track_param_set(T, DEST_M_LEVEL, source_saw ? 0.8f : 0.0f);
-        show(source_saw ? "SORGENTE: SEGA" : "SORGENTE: SOLO USB", now);
+        if (cur < WAVE_COUNT) {
+            T->material.wave = (uint8_t)cur;
+            if (!source_saw || track_param_get(T, DEST_M_LEVEL) < 0.05f) track_param_set(T, DEST_M_LEVEL, 0.8f);
+            source_saw = 1;
+        } else {
+            source_saw = 0;
+            track_param_set(T, DEST_M_LEVEL, 0.0f);
+        }
+        show(names[cur], now);
     }
     for (unsigned i = 0; i < 4; ++i) {
         int d = e[E_K1 + i];
@@ -453,9 +521,13 @@ static void leds_update(uint32_t now)
         [PG_G1] = B_HOME, [PG_G2] = B_HOME, [PG_MAT] = B_EDIT, [PG_ENV] = B_ENV,
         [PG_FIL] = B_FX, [PG_COL] = B_FX, [PG_SPC] = B_FX,
         [PG_LFO1] = B_LFO, [PG_LFO2] = B_LFO, [PG_LFO3] = B_LFO, [PG_LFO4] = B_LFO,
-        [PG_SEQ] = B_SEQ, [PG_SAVE] = B_SAVE, [PG_GLO] = B_GLO };
+        [PG_SEQ] = B_SEQ, [PG_SAVE] = B_SAVE, [PG_GLO] = B_GLO, [PG_MIDI] = B_GLO, [PG_ARP] = B_ARP };
     want |= 1ull << lit_page[page];
     if (sel_on) want |= 1ull << B_SEL;
+    {   /* ARP acceso fisso, lampeggiante con HOLD */
+        unsigned m, r, o; float g; granular_arp_get(&m, &r, &o, &g);
+        if (granular_arp_hold() ? (now & 256u) != 0 : m != 0) want |= 1ull << B_ARP;
+    }
     if (T->seq.playing) want |= 1ull << B_PLAY;
     if (T->mosaic.locked) want |= 1ull << B_REC;
     if (octave < 0) want |= 1ull << B_OCT_DN;
@@ -534,10 +606,19 @@ static void draw_band(void)
     /* barra superiore */
     text(8, 8, snap.title, C_PHOS, 1);
     {
-        char b[12], *p = put_int(b, (int)(snap.bpm + 0.5f)); put_txt(p, " BPM");
-        text(232 - 6 * (int)strlen(b), 8, b, C_DIM, 1);
+        char b[16], *p = put_int(b, (int)(snap.bpm + 0.5f)); p = put_txt(p, " BPM");
+        if (snap.ext_sync) put_txt(p, snap.ext_sync > 1 ? " EXT" : " EXT?");
+        text(206 - 6 * (int)strlen(b), 8, b, C_DIM, 1);
+        /* icona batteria: 20x10 in alto a destra */
+        const int bx = 210, by = 7;
+        uint16_t bc = snap.batt <= 15u ? C_REC : C_PHOS;
+        fill(bx, by, 20, 1, C_DIM); fill(bx, by + 9, 20, 1, C_DIM);
+        fill(bx, by, 1, 10, C_DIM); fill(bx + 19, by, 1, 10, C_DIM);
+        fill(bx + 20, by + 3, 2, 4, C_DIM);
+        int lv = (int)(snap.batt * 16u + 50u) / 100; if (lv > 16) lv = 16;
+        if (lv > 0) fill(bx + 2, by + 2, lv, 6, bc);
     }
-    if (snap.locked) { fill(118, 6, 30, 13, C_REC); text(121, 8, "LOCK", C_WHITE, 1); }
+    if (snap.locked) { fill(80, 6, 30, 13, C_REC); text(83, 8, "LOCK", C_WHITE, 1); }
     /* area centrale */
     fill(x0, top, w, 1, C_LINE); fill(x0, top + h - 1, w, 1, C_LINE);
     fill(x0, top, 1, h, C_LINE); fill(x0 + w - 1, top, 1, h, C_LINE);
@@ -614,7 +695,9 @@ static void take_snapshot(uint32_t now)
     snap.page = page; snap.sel_on = sel_on; snap.locked = m->locked;
     snap.playing = T->seq.playing; snap.current = (unsigned)(T->seq.current < 0 ? 99 : T->seq.current);
     snap.bpm = m->bpm;
-    put_str(snap.title, sizeof snap.title, pd->title);
+    snap.batt = batt_percent();
+    snap.ext_sync = granular_sync_external() ? 1u + granular_sync_receiving(now) : 0u;
+    put_str(snap.title, sizeof snap.title, page == PG_ARP && granular_arp_hold() ? "ARP - HOLD" : pd->title);
     if (!m->buf || !m->len) { band_dirty = (1u << BANDS) - 1u; return; }  /* motore non ancora pronto */
     /* forma d'onda del buffer: dal più vecchio (sinistra) al più recente */
     uint32_t valid = m->filled ? m->filled : 1, per = valid / 112u ? valid / 112u : 1u;
@@ -623,7 +706,7 @@ static void take_snapshot(uint32_t now)
         int peak = 0;
         uint32_t p = (start + b * per) % m->len;
         for (uint32_t k = 0; k < per; k += 16) {
-            int v = m->buf[(p + k) % m->len]; if (v < 0) v = -v; if (v > peak) peak = v;
+            int v = mosaic_load(m->buf, (p + k) % m->len); if (v < 0) v = -v; if (v > peak) peak = v;
         }
         snap.wave[b] = (uint8_t)(peak >> 7);
     }
@@ -740,6 +823,7 @@ void granular_ui_control(void)
     fm1_controls_read(&c);
     uint32_t now = fm1_millis();
     granular_poll(now, c.buttons | c.keys);             /* avvio ritardato del motore, preset */
+    batt_adc = batt_adc <= 0.0f ? (float)c.battery : batt_adc + ((float)c.battery - batt_adc) * 0.01f;
     if (granular_engine_state() >= 2 && (int32_t)(notice_until - now) < 300) {
         notice = 0;                                      /* motore spento: lo dice sempre */
         show(granular_engine_state() == 2 ? "SAFE MODE - AUDIO OFF" : "CPU OVERLOAD - AUDIO OFF", now);

@@ -11,6 +11,11 @@
 #define MATERIAL_VOICES 8
 
 enum material_source { MATERIAL_SAMPLE, MATERIAL_SAW };
+/* Forme d'onda dell'oscillatore (sorgente MATERIAL_SAW). Con PULSE il knob
+ * START regola la larghezza d'impulso, con WAVETABLE la posizione nelle 8 tabelle. */
+enum material_wave { WAVE_SAW, WAVE_PULSE, WAVE_TRI, WAVE_SINE, WAVE_NOISE, WAVE_TABLE, WAVE_COUNT };
+#define WT_TABLES 8
+#define WT_SIZE 256
 enum material_loop   { MATERIAL_ONESHOT, MATERIAL_LOOP, MATERIAL_PINGPONG };
 
 /* Pagina 1: PITCH START LENGTH LEVEL — Pagina 2: LOOP (XFADE: da fare) */
@@ -39,7 +44,9 @@ struct material_voice {
 
 struct material {
     float sample_rate;
-    volatile uint8_t source, loop_mode;
+    volatile uint8_t source, loop_mode, wave;
+    uint32_t noise;
+    int16_t wt[WT_TABLES][WT_SIZE];   /* wavetable generate all'avvio (4 KB, RAM) */
     volatile float knob[MAT_PARAM_COUNT];
     volatile float env_knob[ENV_PARAM_COUNT];
     struct material_sample sample;

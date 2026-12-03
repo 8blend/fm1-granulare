@@ -6,6 +6,16 @@
 enum { ST_OFF, ST_ATTACK, ST_DECAY, ST_SUSTAIN, ST_RELEASE };
 #define END_FADE_FRAMES 64.0f  /* dissolvenza anti-click a fine sample */
 
+/* sin(2*pi*p) per qualsiasi fase p (giri), dalla sinusoide sul quarto di giro */
+static inline __attribute__((always_inline)) float sin_turn01(float p)
+{
+    p -= (float)(int)p; if (p < 0.0f) p += 1.0f;
+    int neg = p >= 0.5f; if (neg) p -= 0.5f;
+    float x = (p < 0.25f ? p : 0.5f - p) * (2.0f * GE_PI);
+    float v = ge_sin_q(x);
+    return neg ? -v : v;
+}
+
 void material_init(struct material *m, float sample_rate)
 {
     memset(m, 0, sizeof *m);
@@ -21,6 +31,34 @@ void material_init(struct material *m, float sample_rate)
     m->env_knob[ENV_DECAY] = 0.4f;
     m->env_knob[ENV_SUSTAIN] = 0.8f;
     m->env_knob[ENV_RELEASE] = 0.3f;
+    m->wave = WAVE_SAW;
+    m->noise = 0x2545F491u;
+    /* 8 tabelle additive, dal morbido al metallico: la morfologia passa da
+     * un'armonica sola a spettri via via più ricchi e "digitali". */
+    for (unsigned t = 0; t < WT_TABLES; ++t) {
+        float tmp[WT_SIZE], peak = 0.0f;
+        for (unsigned i = 0; i < WT_SIZE; ++i) {
+            float ph = (float)i / (float)WT_SIZE, v = 0.0f;
+            for (unsigned h = 1; h <= 24; ++h) {
+                float a;
+                switch (t) {
+                case 0: a = h == 1 ? 1.0f : 0.0f; break;                          /* sinusoide */
+                case 1: a = h <= 3 ? 1.0f / (float)(h * h) : 0.0f; break;       /* flauto */
+                case 2: a = (h & 1) ? 1.0f / (float)h : 0.0f; break;            /* clarinetto (dispari) */
+                case 3: a = (h == 1 || h == 2 || h == 4 || h == 8 || h == 16) ? 0.8f : 0.0f; break; /* organo */
+                case 4: a = 1.0f / (float)h; break;                              /* ottone (tutte) */
+                case 5: a = (h >= 3 && h <= 7) ? 0.6f : (h == 1 ? 0.5f : 0.0f); break; /* formante "voce" */
+                case 6: a = (h % 5 == 1 || h % 7 == 2) ? 0.7f / (float)(1 + (h >> 2)) : 0.0f; break; /* campana */
+                default: a = (h * 7u) % 11u < 4u ? 0.9f : 0.0f; break;           /* digitale */
+                }
+                if (a != 0.0f) v += a * sin_turn01(ph * (float)h);
+            }
+            tmp[i] = v;
+            if (v > peak) peak = v; else if (-v > peak) peak = -v;
+        }
+        float k = peak > 0.0f ? 30000.0f / peak : 0.0f;
+        for (unsigned i = 0; i < WT_SIZE; ++i) m->wt[t][i] = (int16_t)(tmp[i] * k);
+    }
 }
 
 GE_AUDIO_CODE void material_set_sample(struct material *m, const struct material_sample *s)
@@ -110,6 +148,13 @@ GE_AUDIO_CODE void material_process(struct material *m, float *out, unsigned n)
     const float level = m->knob[MAT_LEVEL];
 
     const int is_sample = m->source == MATERIAL_SAMPLE && m->sample.data && m->sample.frames > 1;
+    /* oscillatore: forma, larghezza d'impulso (START) e posizione nella wavetable (START) */
+    const unsigned wave = m->wave < WAVE_COUNT ? m->wave : WAVE_SAW;
+    const float pw = 0.05f + 0.9f * ge_clampf(1.0f - m->knob[MAT_START] * 0.9f, 0.0f, 1.0f) * 0.5f;
+    const float wtp = ge_clampf(m->knob[MAT_START], 0.0f, 1.0f) * (float)(WT_TABLES - 1);
+    const unsigned wt0 = (unsigned)wtp < WT_TABLES - 1u ? (unsigned)wtp : WT_TABLES - 1u;
+    const unsigned wt1 = wt0 + 1u < WT_TABLES ? wt0 + 1u : wt0;
+    const float wtf = wtp - (float)wt0;
     float start = 0, end = 0, loop_start = 0;
     if (is_sample) {
         float frames = (float)m->sample.frames - 2.0f;
@@ -168,10 +213,40 @@ GE_AUDIO_CODE void material_process(struct material *m, float *out, unsigned n)
                 }
                 if (pos < 0.0f) pos = 0.0f;
             } else {
-                s = 2.0f * pos - 1.0f - poly_blep(pos, inc);
+                switch (wave) {
+                case WAVE_PULSE: {
+                    float q = pos + pw; if (q >= 1.0f) q -= 1.0f;
+                    s = (pos < pw ? 1.0f : -1.0f) + poly_blep(pos, inc) - poly_blep(q, inc);
+                    s *= 0.45f;
+                    break;
+                }
+                case WAVE_TRI:
+                    s = pos < 0.5f ? 4.0f * pos - 1.0f : 3.0f - 4.0f * pos;
+                    s *= 0.6f;
+                    break;
+                case WAVE_SINE:
+                    s = 0.6f * sin_turn01(pos);
+                    break;
+                case WAVE_NOISE:
+                    m->noise = m->noise * 1664525u + 1013904223u;
+                    s = 0.4f * ((float)(int32_t)m->noise * (1.0f / 2147483648.0f));
+                    break;
+                case WAVE_TABLE: {
+                    float fp = pos * (float)WT_SIZE;
+                    unsigned i0 = (unsigned)fp & (WT_SIZE - 1u), i1 = (i0 + 1u) & (WT_SIZE - 1u);
+                    float fr = fp - (float)(unsigned)fp;
+                    float a = (float)m->wt[wt0][i0] + ((float)m->wt[wt0][i1] - (float)m->wt[wt0][i0]) * fr;
+                    float b = (float)m->wt[wt1][i0] + ((float)m->wt[wt1][i1] - (float)m->wt[wt1][i0]) * fr;
+                    s = (a + (b - a) * wtf) * (0.6f / 32768.0f);
+                    break;
+                }
+                default:
+                    s = 2.0f * pos - 1.0f - poly_blep(pos, inc);
+                    s *= 0.5f;
+                    break;
+                }
                 pos += inc;
                 if (pos >= 1.0f) pos -= 1.0f;
-                s *= 0.5f;
             }
             out[i] += s * env * g;
         }

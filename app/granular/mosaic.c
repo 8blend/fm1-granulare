@@ -38,7 +38,11 @@ static inline __attribute__((always_inline)) void pan_gains(float pan, float *l,
     *l = sin_q(GE_PI * 0.5f - a);
 }
 
-void mosaic_init(struct mosaic *m, int16_t *buf, uint32_t len,
+#if MOSAIC_ULAW
+int16_t mosaic_ulaw_dec[256];   /* in RAM (bss), riempita in mosaic_init */
+#endif
+
+void mosaic_init(struct mosaic *m, mosaic_sample_t *buf, uint32_t len,
                  float sample_rate, uint32_t seed)
 {
     static int table_ready;
@@ -46,6 +50,13 @@ void mosaic_init(struct mosaic *m, int16_t *buf, uint32_t len,
 
     memset(m, 0, sizeof *m);
     m->buf = buf;
+#if MOSAIC_ULAW
+    for (unsigned u = 0; u < 256; ++u) {               /* decodifica G.711 mu-law */
+        int x = ~(int)u & 0xff, sign = x & 0x80, e = (x >> 4) & 7, mant = x & 0x0f;
+        int v = (((mant << 3) + 0x84) << e) - 0x84;
+        mosaic_ulaw_dec[u] = (int16_t)(sign ? -v : v);
+    }
+#endif
     m->len = len;
     m->sample_rate = sample_rate;
     memset(buf, 0, len * sizeof *buf);
@@ -216,7 +227,7 @@ GE_AUDIO_CODE static inline void render_grain(struct mosaic *m, struct mosaic_gr
                                 float *out_l, float *out_r,
                                 unsigned from, unsigned n)
 {
-    const int16_t *buf = m->buf;
+    const mosaic_sample_t *buf = m->buf;
     const uint32_t len = m->len;
     const float flen = (float)len;
     float pos = g->pos, inc = g->inc, phase = g->phase, pinc = g->phase_inc;
@@ -229,8 +240,8 @@ GE_AUDIO_CODE static inline void render_grain(struct mosaic *m, struct mosaic_gr
         uint32_t i0 = (uint32_t)pos;
         float frac = pos - (float)i0;
         uint32_t i1 = i0 + 1; if (i1 >= len) i1 = 0;
-        float s0 = (float)buf[i0];
-        float s = s0 + ((float)buf[i1] - s0) * frac;
+        float s0 = (float)mosaic_load(buf, i0);
+        float s = s0 + ((float)mosaic_load(buf, i1) - s0) * frac;
 
         float x = phase < peak ? phase * a_up : 0.5f + (phase - peak) * a_dn;
         float fi = x * ENV_TABLE_SIZE;
@@ -269,7 +280,7 @@ GE_AUDIO_CODE void mosaic_process(struct mosaic *m, const float *in,
         for (unsigned i = 0; i < n; ++i) {
             float v = in[i] * 32767.0f;
             v = v > 32767.0f ? 32767.0f : (v < -32768.0f ? -32768.0f : v);
-            m->buf[w] = (int16_t)v;
+            m->buf[w] = mosaic_enc((int)v);
             if (++w >= m->len) w = 0;
         }
         m->write = w;
