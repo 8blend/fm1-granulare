@@ -34,7 +34,7 @@ enum { E_SELECT, E_ALGO, E_K1, E_K2, E_K3, E_K4, E_PRESETS };
 enum page { PG_G1, PG_G2, PG_MAT, PG_ENV, PG_FIL, PG_COL, PG_SPC,
             PG_LFO1, PG_LFO2, PG_LFO3, PG_LFO4, PG_SEQ, PG_SAVE, PG_GLO, PG_MIDI, PG_ARP, PG_COUNT };
 enum kind { K_NONE, K_DEST, K_ENV, K_MOD, K_SEQ, K_SEQNOTE, K_SLOT, K_BPM, K_INPUT, K_VOLUME,
-            K_MIDICH, K_SYNC, K_BATT, K_ARP };
+            K_MIDICH, K_SYNC, K_BATT, K_ARP, K_QUALITY };
 enum mode { M_NONE, M_SCALE, M_RATE, M_SCAN, M_SPRAY, M_WET, M_LOOP, M_FILTER, M_COLOR,
             M_TIME, M_LFORATE, M_RETRIG };
 
@@ -64,8 +64,8 @@ static const struct page_def pages[PG_COUNT] = {
     [PG_SAVE] = { "SAVE",      { {"SLOT",K_SLOT,0,0}, {"",K_NONE,0,0}, {"",K_NONE,0,0}, {"",K_NONE,0,0} } },
     [PG_GLO] = { "GLOBAL",     { {"BPM",K_BPM,0,0}, {"INGR.USB",K_INPUT,0,0},
                                  {"MATERIAL",K_DEST,DEST_M_LEVEL,0}, {"VOLUME",K_VOLUME,0,0} } },
-    [PG_MIDI] = { "MIDI",      { {"CANALE IN",K_MIDICH,0,0}, {"SYNC",K_SYNC,0,0},
-                                 {"",K_NONE,0,0}, {"BATTERIA",K_BATT,0,0} } },
+    [PG_MIDI] = { "MIDI E BUFFER", { {"CANALE IN",K_MIDICH,0,0}, {"SYNC",K_SYNC,0,0},
+                                 {"QUALITA",K_QUALITY,0,0}, {"BATTERIA",K_BATT,0,0} } },
     [PG_ARP] = { "ARP",        { {"MODO",K_ARP,0,0}, {"RATE",K_ARP,1,0}, {"OTTAVE",K_ARP,2,0}, {"GATE",K_ARP,3,0} } },
 };
 
@@ -100,7 +100,7 @@ static unsigned batt_percent(void)
 }
 static uint32_t prev_buttons, prev_keys, frame_at, notice_until, splash_until;
 #define DEVICE_NAME "SORSO 4"
-#define DEVICE_SUBTITLE "GRANULARE V0.9.3"
+#define DEVICE_SUBTITLE "GRANULARE V0.9.4"
 static const char *notice;
 static char notice_buf[24];
 static uint64_t led_cache;
@@ -191,6 +191,7 @@ static float knob_get(const struct knob *k)
     case K_MIDICH:  return (float)granular_midi_channel() / 16.0f;
     case K_SYNC:    return (float)granular_sync_external();
     case K_BATT:    return (float)batt_percent() / 100.0f;
+    case K_QUALITY: return T->mosaic.hifi_request ? 1.0f : 0.0f;
     case K_ARP: {
         unsigned m, r, o; float g; granular_arp_get(&m, &r, &o, &g);
         return k->idx == 0 ? (float)m / 7.0f : k->idx == 1 ? (float)r / 5.0f : k->idx == 2 ? (float)(o - 1) / 3.0f : g;
@@ -222,6 +223,7 @@ static unsigned knob_steps(const struct knob *k)
     if (k->kind == K_BPM) return 161;
     if (k->kind == K_MIDICH) return 17;
     if (k->kind == K_SYNC) return 2;
+    if (k->kind == K_QUALITY) return 2;
     if (k->kind == K_ARP) return k->idx == 0 ? 8 : k->idx == 1 ? 6 : k->idx == 2 ? 4 : 0;
     return 0;
 }
@@ -262,6 +264,7 @@ static void knob_turn(const struct knob *k, int detents)
     case K_VOLUME: T->level = v; break;
     case K_MIDICH: granular_midi_set_channel((unsigned)(v * 16.0f + 0.5f)); break;
     case K_SYNC:   granular_sync_set_external(v > 0.5f); break;
+    case K_QUALITY: mosaic_set_hifi(&T->mosaic, v > 0.5f); break;
     case K_ARP: {
         unsigned m, r, o; float g; granular_arp_get(&m, &r, &o, &g);
         if (k->idx == 0) m = (unsigned)(v * 7.0f + 0.5f);
@@ -308,6 +311,20 @@ static void knob_value_text(const struct knob *k, char *o)
     case K_INPUT: case K_VOLUME: fmt_percent(o, v); return;
     case K_MIDICH: { unsigned c = granular_midi_channel(); if (!c) put_txt(o, "OMNI"); else { char *p = put_txt(o, "CH "); put_int(p, (int)c); } return; }
     case K_SYNC: put_txt(o, granular_sync_external() ? "ESTERNO" : "INTERNO"); return;
+    case K_QUALITY: {
+#if MOSAIC_ULAW
+        /* durata del buffer nella qualità scelta, in centesimi di secondo */
+        unsigned hifi = T->mosaic.hifi_request;
+        unsigned cs = (unsigned)((float)(hifi ? T->mosaic.capacity / 2u : T->mosaic.capacity) * 100.0f / T->mosaic.sample_rate + 0.5f);
+        char *p = put_txt(o, hifi ? "HIFI " : "LOFI ");
+        p = put_int(p, (int)(cs / 100u)); p = put_txt(p, ",");
+        if (cs % 100u < 10u) p = put_txt(p, "0");
+        p = put_int(p, (int)(cs % 100u)); put_txt(p, "S");
+#else
+        put_txt(o, "16 BIT");
+#endif
+        return;
+    }
     case K_BATT: { char *p = put_int(o, (int)batt_percent()); p = put_txt(p, "% "); put_int(p, (int)(batt_adc + 0.5f)); return; }
     case K_ARP: {
         unsigned m, r, oc; float g; granular_arp_get(&m, &r, &oc, &g);
@@ -706,7 +723,7 @@ static void take_snapshot(uint32_t now)
         int peak = 0;
         uint32_t p = (start + b * per) % m->len;
         for (uint32_t k = 0; k < per; k += 16) {
-            int v = mosaic_load(m->buf, (p + k) % m->len); if (v < 0) v = -v; if (v > peak) peak = v;
+            int v = mosaic_get(m, (p + k) % m->len); if (v < 0) v = -v; if (v > peak) peak = v;
         }
         snap.wave[b] = (uint8_t)(peak >> 7);
     }

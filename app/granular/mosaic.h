@@ -52,23 +52,21 @@ enum mosaic_param {
 #endif
 #endif
 #if MOSAIC_ULAW
+/* Il buffer è un'area di byte letta in due modi (QUALITÀ, dal pannello):
+ * LO-FI = 1 byte mu-law per campione (durata piena), HI-FI = int16 (metà durata). */
 typedef uint8_t mosaic_sample_t;
 extern int16_t mosaic_ulaw_dec[256];
-static inline __attribute__((always_inline)) int mosaic_load(const mosaic_sample_t *b, uint32_t i)
-{ return mosaic_ulaw_dec[b[i]]; }
-static inline __attribute__((always_inline)) mosaic_sample_t mosaic_enc(int pcm)
+static inline __attribute__((always_inline)) uint8_t mosaic_ulaw_enc(int pcm)
 {
     int sign = (pcm >> 8) & 0x80, e = 7, mask = 0x4000;
     if (sign) pcm = -pcm;
     if (pcm > 32635) pcm = 32635;
     pcm += 0x84;
     while (e > 0 && !(pcm & mask)) { --e; mask >>= 1; }
-    return (mosaic_sample_t)~(sign | (e << 4) | ((pcm >> (e + 3)) & 0x0f));
+    return (uint8_t)~(sign | (e << 4) | ((pcm >> (e + 3)) & 0x0f));
 }
 #else
 typedef int16_t mosaic_sample_t;
-static inline __attribute__((always_inline)) int mosaic_load(const mosaic_sample_t *b, uint32_t i) { return b[i]; }
-static inline __attribute__((always_inline)) mosaic_sample_t mosaic_enc(int pcm) { return (mosaic_sample_t)pcm; }
 #endif
 
 struct mosaic_grain {
@@ -87,6 +85,8 @@ struct mosaic {
     uint32_t len;     /* frame */
     uint32_t write;   /* testina di scrittura */
     uint32_t filled;  /* frame validi scritti (satura a len) */
+    uint32_t capacity;          /* elementi mosaic_sample_t del buffer */
+    volatile uint8_t hifi, hifi_request;   /* QUALITÀ: 1 = 16 bit (solo con MOSAIC_ULAW) */
     float sample_rate;
 
     /* parametri utente 0..1 */
@@ -108,6 +108,27 @@ struct mosaic {
     int8_t pattern[MOSAIC_PATTERN_STEPS]; /* semitoni pseudo-casuali */
     uint32_t grains_spawned, grains_dropped; /* diagnostica */
 };
+
+/* lettura/scrittura di un campione del buffer, nella qualità attuale */
+static inline __attribute__((always_inline)) int mosaic_get(const struct mosaic *m, uint32_t i)
+{
+#if MOSAIC_ULAW
+    return m->hifi ? ((const int16_t *)(const void *)m->buf)[i] : mosaic_ulaw_dec[m->buf[i]];
+#else
+    return m->buf[i];
+#endif
+}
+static inline __attribute__((always_inline)) void mosaic_put(struct mosaic *m, uint32_t i, int pcm)
+{
+#if MOSAIC_ULAW
+    if (m->hifi) ((int16_t *)(void *)m->buf)[i] = (int16_t)pcm;
+    else m->buf[i] = mosaic_ulaw_enc(pcm);
+#else
+    m->buf[i] = (mosaic_sample_t)pcm;
+#endif
+}
+/* QUALITÀ (task di controllo): 1 = HI-FI 16 bit, metà durata. Il cambio svuota il buffer. */
+void mosaic_set_hifi(struct mosaic *m, unsigned on);
 
 /* buf/len: memoria del buffer (int16). seed: rende PATTERN unico per istanza. */
 void mosaic_init(struct mosaic *m, mosaic_sample_t *buf, uint32_t len,

@@ -58,6 +58,7 @@ void mosaic_init(struct mosaic *m, mosaic_sample_t *buf, uint32_t len,
     }
 #endif
     m->len = len;
+    m->capacity = len;
     m->sample_rate = sample_rate;
     memset(buf, 0, len * sizeof *buf);
 
@@ -227,7 +228,6 @@ GE_AUDIO_CODE static inline void render_grain(struct mosaic *m, struct mosaic_gr
                                 float *out_l, float *out_r,
                                 unsigned from, unsigned n)
 {
-    const mosaic_sample_t *buf = m->buf;
     const uint32_t len = m->len;
     const float flen = (float)len;
     float pos = g->pos, inc = g->inc, phase = g->phase, pinc = g->phase_inc;
@@ -240,8 +240,8 @@ GE_AUDIO_CODE static inline void render_grain(struct mosaic *m, struct mosaic_gr
         uint32_t i0 = (uint32_t)pos;
         float frac = pos - (float)i0;
         uint32_t i1 = i0 + 1; if (i1 >= len) i1 = 0;
-        float s0 = (float)mosaic_load(buf, i0);
-        float s = s0 + ((float)mosaic_load(buf, i1) - s0) * frac;
+        float s0 = (float)mosaic_get(m, i0);
+        float s = s0 + ((float)mosaic_get(m, i1) - s0) * frac;
 
         float x = phase < peak ? phase * a_up : 0.5f + (phase - peak) * a_dn;
         float fi = x * ENV_TABLE_SIZE;
@@ -267,6 +267,14 @@ GE_AUDIO_CODE static inline void render_grain(struct mosaic *m, struct mosaic_gr
 GE_AUDIO_CODE void mosaic_process(struct mosaic *m, const float *in,
                                   float *out_l, float *out_r, unsigned n)
 {
+#if MOSAIC_ULAW
+    if (m->hifi_request != m->hifi) {                   /* cambio QUALITÀ: buffer vuoto, nuova durata */
+        for (unsigned i = 0; i < MOSAIC_MAX_GRAINS; ++i) m->grain[i].active = 0;
+        m->hifi = m->hifi_request;
+        m->len = m->hifi ? m->capacity / 2u : m->capacity;
+        m->write = 0; m->filled = 0;
+    }
+#endif
     const float sr = m->sample_rate;
     const float flen = (float)m->len;
     const float bpm = ge_clampf(m->bpm, 20.0f, 300.0f);
@@ -280,7 +288,7 @@ GE_AUDIO_CODE void mosaic_process(struct mosaic *m, const float *in,
         for (unsigned i = 0; i < n; ++i) {
             float v = in[i] * 32767.0f;
             v = v > 32767.0f ? 32767.0f : (v < -32768.0f ? -32768.0f : v);
-            m->buf[w] = mosaic_enc((int)v);
+            mosaic_put(m, w, (int)v);
             if (++w >= m->len) w = 0;
         }
         m->write = w;
@@ -371,4 +379,13 @@ GE_AUDIO_CODE void mosaic_process(struct mosaic *m, const float *in,
         out_l[i] = out_l[i] * wet_g + d;
         out_r[i] = out_r[i] * wet_g + d;
     }
+}
+
+void mosaic_set_hifi(struct mosaic *m, unsigned on)
+{
+#if MOSAIC_ULAW
+    m->hifi_request = on ? 1u : 0u;
+#else
+    (void)m; (void)on;
+#endif
 }
